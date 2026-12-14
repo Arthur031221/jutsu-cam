@@ -3,107 +3,116 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>結印！即時忍術特效</title>
-  <meta name="description" content="用電腦鏡頭即時辨識手印，依序結印後在畫面上施放忍術特效。全部在瀏覽器內運算，影像不會上傳。" />
+  <title>結印</title>
+  <meta name="description" content="對著鏡頭結印，放出忍術。手勢辨識與特效全部在瀏覽器內完成，影像不會上傳。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%228%22 fill=%22%2316213a%22/%3E%3Crect x=%226%22 y=%226%22 width=%2252%22 height=%2252%22 rx=%224%22 fill=%22none%22 stroke=%22%23e3b23c%22 stroke-width=%223%22/%3E%3Ctext x=%2232%22 y=%2245%22 font-size=%2234%22 text-anchor=%22middle%22 fill=%22%23e4dcc8%22 font-family=%22serif%22%3E%E5%8D%B0%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;900&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2212%22 fill=%22%23d2452c%22/%3E%3Ctext x=%2232%22 y=%2246%22 font-size=%2240%22 text-anchor=%22middle%22 fill=%22%23fff%22 font-family=%22serif%22%3E%E5%8D%B0%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Antique&family=LXGW+WenKai+TC:wght@400;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="top">
-    <div class="brand">
-      <span class="brand-seal">印</span>
-      <div>
-        <h1>結印！即時忍術特效</h1>
-        <p>用鏡頭辨識你的手印，依序結印即可施放忍術</p>
-      </div>
+  <header class="masthead">
+    <div class="mark" aria-hidden="true">印</div>
+    <div class="title">
+      <h1>結印</h1>
+      <p>對著鏡頭結印，放出忍術</p>
     </div>
-    <div class="status" id="status">尚未開啟鏡頭</div>
+    <p class="status" id="status" role="status">鏡頭未開啟</p>
   </header>
 
   <main class="layout">
-    <section class="stage-wrap">
+    <section class="stage-col">
       <div class="stage" id="stage">
         <video id="video" playsinline muted></video>
-        <canvas id="canvas"></canvas>
+        <canvas id="canvas" aria-label="鏡頭畫面與特效"></canvas>
 
-        <div class="hud hud-seq" id="hudSeq">
+        <div class="hud hud-seq" aria-live="polite">
           <div class="chips" id="seqChips"></div>
           <div class="timer"><div id="seqTimer"></div></div>
         </div>
-        <div class="hud hud-seal" id="hudSeal">
-          <div class="seal-kanji" id="sealKanji">—</div>
-          <div class="seal-meta">
-            <div id="sealName">沒有偵測到手印</div>
-            <div class="conf"><div id="sealConf"></div></div>
+
+        <div class="hud hud-now" id="hudNow">
+          <div class="now-kanji" id="nowKanji">・</div>
+          <div class="now-text">
+            <div id="nowName">沒有偵測到手</div>
+            <div class="bar"><div id="nowBar"></div></div>
           </div>
         </div>
+
+        <div class="hud hud-target hidden" id="hudTarget">
+          <canvas id="targetCanvas" width="320" height="200"></canvas>
+          <div class="target-row">
+            <span class="target-kanji" id="targetKanji">寅</span>
+            <span class="target-pct" id="targetPct">0%</span>
+          </div>
+          <div class="target-step" id="targetStep"></div>
+        </div>
+
+        <div class="pop hidden" id="pop" aria-hidden="true"></div>
         <div class="hud hud-fps" id="fps"></div>
 
-        <div class="overlay" id="startOverlay">
-          <div class="overlay-card">
-            <span class="big-seal">印</span>
-            <h2>開始結印</h2>
-            <p>需要使用前置鏡頭。所有影像都只在你的瀏覽器裡處理，不會上傳到任何地方。</p>
-            <button class="btn primary" id="startBtn">開啟鏡頭</button>
-            <p class="small" id="startMsg"></p>
-          </div>
-        </div>
-        <div class="overlay hidden" id="recOverlay">
-          <div class="rec-card">
-            <div class="rec-kanji" id="recKanji">寅</div>
-            <div class="rec-text" id="recText">準備</div>
-            <div class="rec-bar"><div id="recBar"></div></div>
+        <div class="intro" id="intro">
+          <canvas id="introCanvas" width="720" height="420" aria-hidden="true"></canvas>
+          <div class="intro-text">
+            <p class="intro-kanji" id="introKanji">寅</p>
+            <button class="btn btn-main" id="startBtn">開啟鏡頭</button>
+            <p class="fine" id="startMsg">影像只在這台電腦的瀏覽器裡處理，不會上傳。</p>
           </div>
         </div>
       </div>
-      <p class="hint">測試用鍵盤模擬結印：<span id="keyHint"></span>　<kbd>Esc</kbd> 重置序列</p>
+      <p class="keys">鍵盤模擬結印：<span id="keyHint"></span>　<kbd>Esc</kbd> 清除序列</p>
     </section>
 
     <aside class="panel">
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="cast" role="tab">施術</button>
-        <button class="tab" data-tab="train" role="tab">訓練手印</button>
-        <button class="tab" data-tab="about" role="tab">說明</button>
+        <button class="tab" role="tab" data-tab="cast" aria-selected="true">忍術</button>
+        <button class="tab" role="tab" data-tab="learn" aria-selected="false">教學</button>
+        <button class="tab" role="tab" data-tab="about" aria-selected="false">說明</button>
       </nav>
 
-      <div class="tab-body" id="tab-cast">
-        <div id="jutsuList"></div>
-        <div class="settings">
-          <label class="row">嚴格度
-            <input type="range" id="strict" min="0.5" max="2.5" step="0.1" value="1" />
-            <span id="strictVal">1.0</span>
-          </label>
-          <label class="row"><input type="checkbox" id="showSkel" checked /> 顯示手部骨架</label>
-          <label class="row"><input type="checkbox" id="sound" checked /> 音效</label>
+      <div class="tab-body" id="tab-cast" role="tabpanel">
+        <ol class="jutsu-list" id="jutsuList"></ol>
+      </div>
+
+      <div class="tab-body hidden" id="tab-learn" role="tabpanel">
+        <div class="practice hidden" id="practice">
+          <span id="practiceText"></span>
+          <button class="btn btn-quiet" id="practiceStop">結束練習</button>
+        </div>
+        <div class="seal-picker" id="sealPicker" aria-label="選擇手印"></div>
+        <div class="lesson">
+          <canvas id="lessonCanvas" width="640" height="380"></canvas>
+          <h2 class="lesson-title"><span id="lessonKanji">寅</span><span id="lessonName">寅印</span></h2>
+          <p class="lesson-hint" id="lessonHint"></p>
+          <ul class="checks" id="checkList"></ul>
+          <div class="meter" aria-hidden="true"><div id="lessonMeter"></div></div>
+          <p class="lesson-state" id="lessonState">開啟鏡頭後，照著示範比出手印。</p>
+          <div class="tol">
+            <label for="tolRange">判定範圍</label>
+            <span class="tol-end">嚴格</span>
+            <input type="range" id="tolRange" min="0.6" max="1.8" step="0.05" value="1" />
+            <span class="tol-end">寬鬆</span>
+            <button class="btn btn-quiet" id="tolReset">還原</button>
+          </div>
         </div>
       </div>
 
-      <div class="tab-body hidden" id="tab-train">
-        <p class="note">第一次使用請先訓練。每個手印按「錄製」後，倒數 3 秒開始錄 2.5 秒，錄製時手可以小幅移動、轉動，讓系統學到不同角度。每個手印至少需要 <b id="minSamples"></b> 筆樣本，建議錄 2～3 次。</p>
-        <div id="sealList"></div>
-        <div class="btn-row">
-          <button class="btn" id="exportBtn">匯出樣本</button>
-          <label class="btn">匯入樣本<input type="file" id="importFile" accept=".json,application/json" hidden /></label>
-          <button class="btn danger" id="clearAllBtn">全部清除</button>
-        </div>
-      </div>
-
-      <div class="tab-body hidden" id="tab-about">
-        <h3>怎麼玩</h3>
+      <div class="tab-body hidden prose" id="tab-about" role="tabpanel">
+        <h2>怎麼玩</h2>
         <ol>
           <li>按「開啟鏡頭」，允許瀏覽器使用攝影機。</li>
-          <li>到「訓練手印」分頁，依序錄製每個手印，以及「休息」姿勢。</li>
-          <li>回到「施術」分頁，照卡片上的順序結印，每個印停留約 0.2 秒。</li>
-          <li>結印之間超過 3.5 秒會重置，需要從頭開始。</li>
+          <li>第一次玩可以到「教學」，每個手印都有動畫示範，系統會即時告訴你哪裡還沒做到。</li>
+          <li>在「忍術」照順序結印。每個印停一下就會亮起來，兩個印之間不要超過 3.5 秒。</li>
         </ol>
-        <h3>運作原理</h3>
-        <p>MediaPipe Hand Landmarker 每幀偵測雙手各 21 個關節點，轉成與位置、大小無關的特徵向量後，交給在瀏覽器內訓練的 KNN 分類器判斷手印。連續穩定數幀才算結印成功，再由序列狀態機比對忍術。分身術另外使用 Selfie Segmenter 把人物從背景切出來。</p>
-        <h3>隱私</h3>
-        <p>影像與樣本都只存在你的瀏覽器（localStorage），不會上傳。</p>
-        <p class="small">手印採用傳統十二支印；招式名稱與特效為原創。</p>
+        <h2>判斷不到怎麼辦</h2>
+        <p>雙手要完整入鏡，光線充足時最穩。如果某個印一直差一點，到「教學」把那個印的判定範圍往寬鬆調。</p>
+        <h2>手印</h2>
+        <p>傳統手印有很多是十指交扣，鏡頭看不到被擋住的手指。這裡的五個印都改成手指看得見的簡化版，名稱沿用十二支印。招式名稱與特效為原創。</p>
+        <h2>原理</h2>
+        <p>MediaPipe Hand Landmarker 抓出雙手各 21 個關節點，再用幾何條件判斷手指伸直或彎曲、指尖有沒有碰在一起。分身術另外用 Selfie Segmenter 把人物從背景切出來。</p>
+        <h2>隱私</h2>
+        <p>所有運算都在瀏覽器裡完成，沒有伺服器，影像不會離開這台電腦。</p>
       </div>
     </aside>
   </main>

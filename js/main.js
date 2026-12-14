@@ -1,23 +1,24 @@
 import { FilesetResolver, HandLandmarker, ImageSegmenter } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs';
-import { SEALS, JUTSU, TRAIN_SEALS, MIN_SAMPLES, REST } from './config.js';
-import { extractFeatures } from './features.js';
-import { SealClassifier } from './classifier.js';
+import { SEALS, SEAL_ORDER, JUTSU } from './config.js';
+import { analyze, RULES } from './recognizer.js';
 import { SealSequencer } from './sequencer.js';
 import { EffectEngine } from './effects.js';
 import { Sfx } from './audio.js';
+import { POSES, relaxedFrom, lerpPose, drawPose, poseBounds } from './handmodel.js';
 
 const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm';
 const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const SEG_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
-const STORE_KEY = 'jutsu-cam/samples/v1';
-const MIN_CONF = 0.6;
+const TOL_KEY = 'jutsu-cam/tolerance/v1';
+const SEEN_KEY = 'jutsu-cam/seen-tutorial';
+const HOLD_MS = 500;
+const BG = '#121b30';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const canvas = $('canvas');
 const ctx = canvas.getContext('2d');
 
-const clf = new SealClassifier();
 const seq = new SealSequencer({ jutsu: JUTSU });
 const fx = new EffectEngine();
 const sfx = new Sfx();
@@ -28,9 +29,12 @@ let running = false;
 let lastVideoTime = -1;
 let lastFrame = performance.now();
 let screenHands = [];
-let rec = null;
+let tab = 'cast';
 let fpsAcc = { n: 0, t: 0 };
 let W = 1280, H = 720;
+
+const tol = loadTol();
+const learn = { seal: SEAL_ORDER[0], practice: null, holdSince: 0, needRelease: false, done: new Set() };
 
 const personCanvas = document.createElement('canvas');
 const pctx = personCanvas.getContext('2d');
@@ -38,97 +42,252 @@ const maskCanvas = document.createElement('canvas');
 const mctx = maskCanvas.getContext('2d');
 let personReady = false;
 
-// storage
-function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(clf.toJSON())); }
-  catch (e) { setStatus('儲存失敗：瀏覽器空間不足', 'err'); }
+// ---------------- persistence ----------------
+function loadTol() {
+  try { return JSON.parse(localStorage.getItem(TOL_KEY)) ?? {}; } catch { return {}; }
 }
-function load() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) clf.load(JSON.parse(raw));
-  } catch (e) { console.warn('failed to load samples', e); }
+function saveTol() {
+  try { localStorage.setItem(TOL_KEY, JSON.stringify(tol)); } catch { /* storage full or disabled */ }
 }
 
-// ui
+// ---------------- demo drawings ----------------
+const bounds = {};
+for (const s of SEAL_ORDER) bounds[s] = poseBounds([POSES[s], relaxedFrom(POSES[s])]);
+const PERIOD = 3.6;
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+function demoPose(seal, t) {
+  const target = POSES[seal], rest = relaxedFrom(target);
+  const u = t % PERIOD;
+  let k;
+  if (u < 0.5) k = 0;
+  else if (u < 1.5) k = ease(u - 0.5);
+  else if (u < 3.0) k = 1;
+  else k = 1 - ease((u - 3.0) / 0.6);
+  return lerpPose(rest, target, k);
+}
+
+function paintDemo(cv, seal, t) {
+  const c = cv.getContext('2d');
+  c.fillStyle = BG;
+  c.fillRect(0, 0, cv.width, cv.height);
+  const pose = t === null ? POSES[seal] : demoPose(seal, t);
+  drawPose(c, pose, { x: 0, y: 0, w: cv.width, h: cv.height }, t === null ? undefined : bounds[seal]);
+}
+
+function thumb(seal, w = 128, h = 96) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  paintDemo(cv, seal, null);
+  return cv;
+}
+
+// ---------------- status ----------------
 function setStatus(text, cls = '') {
   const el = $('status');
   el.textContent = text;
   el.className = `status ${cls}`;
 }
 
-function missingSeals(j) { return j.seals.filter((s) => clf.count(s) < MIN_SAMPLES); }
-
+// ---------------- jutsu tab ----------------
 function renderJutsuList() {
-  const prog = seq.progress();
-  $('jutsuList').innerHTML = JUTSU.map((j) => {
-    const miss = missingSeals(j);
-    const seals = j.seals.map((s, i) => `${i ? '<span class="arrow">▶</span>' : ''}<span class="s ${i < prog[j.id] ? 'done' : ''}">${SEALS[s].kanji}</span>`).join('');
-    const state = miss.length
-      ? `<span class="need">需先訓練：${[...new Set(miss)].map((s) => SEALS[s].kanji).join('、')}</span>`
-      : '<span class="ready">● 可施放</span>';
-    return `<div class="jutsu" id="card-${j.id}" style="--c:${j.color}">
-      <div class="jutsu-head"><span class="jutsu-name">${j.name}</span></div>
+  const list = $('jutsuList');
+  list.innerHTML = '';
+  for (const j of JUTSU) {
+    const li = document.createElement('li');
+    li.className = 'jutsu';
+    li.id = `card-${j.id}`;
+    li.style.setProperty('--c', j.color);
+    li.innerHTML = `
+      <div class="jutsu-el" aria-hidden="true">${j.element[0]}</div>
+      <div class="jutsu-name">${j.name}</div>
       <div class="jutsu-desc">${j.desc}</div>
-      <div class="jutsu-seals">${seals}</div>
-      <div class="jutsu-foot">${state}<button class="btn sm" data-try="${j.id}">試放特效</button></div>
-    </div>`;
-  }).join('');
+      <div>
+        <div class="seq"></div>
+        <div class="jutsu-actions">
+          <button class="btn" data-practice="${j.id}">跟著練習</button>
+          <button class="btn btn-quiet" data-try="${j.id}">直接看特效</button>
+        </div>
+      </div>`;
+    const seqEl = li.querySelector('.seq');
+    j.seals.forEach((s, i) => {
+      if (i) seqEl.insertAdjacentHTML('beforeend', '<i class="seq-line"></i>');
+      const tile = document.createElement('div');
+      tile.className = 'tile';
+      tile.title = SEALS[s].name;
+      tile.append(thumb(s));
+      tile.insertAdjacentHTML('beforeend', `<span>${SEALS[s].kanji}</span>`);
+      seqEl.append(tile);
+    });
+    list.append(li);
+  }
 }
 
 function updateJutsuProgress() {
   const prog = seq.progress();
   for (const j of JUTSU) {
-    const card = $(`card-${j.id}`);
-    if (!card) continue;
-    card.querySelectorAll('.s').forEach((el, i) => el.classList.toggle('done', i < prog[j.id]));
+    $(`card-${j.id}`)?.querySelectorAll('.tile').forEach((el, i) => el.classList.toggle('lit', i < prog[j.id]));
   }
 }
-
-function renderSealList() {
-  $('sealList').innerHTML = TRAIN_SEALS.map((id) => {
-    const s = SEALS[id], n = clf.count(id), ok = n >= MIN_SAMPLES;
-    return `<div class="seal-row">
-      <div class="k ${ok ? 'ok' : ''}">${s.kanji}</div>
-      <div>
-        <div class="t">${s.name}</div>
-        <div class="h">${s.hint}</div>
-        <div class="act">
-          <span class="count ${ok ? 'ok' : ''}">${n} / ${MIN_SAMPLES}</span>
-          <button class="btn sm" data-rec="${id}" ${running ? '' : 'disabled'}>錄製</button>
-          <button class="btn sm danger" data-clear="${id}" ${n ? '' : 'disabled'}>清除</button>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function renderAll() { renderJutsuList(); renderSealList(); }
 
 function renderSeqChips() {
-  $('seqChips').innerHTML = seq.buffer.map((s) => `<div class="chip lit">${SEALS[s].kanji}</div>`).join('');
+  $('seqChips').innerHTML = seq.buffer.map((s) => `<div class="chip">${SEALS[s].kanji}</div>`).join('');
 }
 
-function updateHud(pred, now) {
-  const el = $('sealKanji');
-  if (rec) return;
-  if (pred.label && pred.label !== REST && pred.confidence >= MIN_CONF) {
-    el.textContent = SEALS[pred.label].kanji;
-    el.classList.add('on');
-    $('sealName').textContent = `${SEALS[pred.label].name}　${Math.round(pred.confidence * 100)}%`;
-    $('sealConf').style.width = `${pred.confidence * 100}%`;
-  } else {
-    el.textContent = '—';
-    el.classList.remove('on');
-    $('sealName').textContent = screenHands.length ? (clf.total ? '未辨識出手印' : '尚未訓練') : '沒有偵測到手';
-    $('sealConf').style.width = '0%';
+// ---------------- learn tab ----------------
+function renderPicker() {
+  const el = $('sealPicker');
+  el.innerHTML = '';
+  for (const s of SEAL_ORDER) {
+    const b = document.createElement('button');
+    b.className = `pick${learn.done.has(s) ? ' done' : ''}`;
+    b.dataset.pick = s;
+    b.setAttribute('aria-selected', String(s === learn.seal));
+    b.setAttribute('aria-label', SEALS[s].name);
+    b.append(thumb(s, 120, 90));
+    b.insertAdjacentHTML('beforeend', `<span>${SEALS[s].kanji}</span>`);
+    el.append(b);
   }
+}
+
+function selectSeal(s) {
+  learn.seal = s;
+  learn.holdSince = 0;
+  learn.needRelease = false;
+  $('lessonKanji').textContent = SEALS[s].kanji;
+  $('lessonName').textContent = SEALS[s].name;
+  $('lessonHint').textContent = SEALS[s].hint;
+  $('checkList').innerHTML = RULES[s].checks.map((c) => `<li>${c}</li>`).join('');
+  $('tolRange').value = tol[s] ?? 1;
+  $('targetKanji').textContent = SEALS[s].kanji;
+  $('lessonState').textContent = running ? '照著示範比出手印。' : '開啟鏡頭後，照著示範比出手印。';
+  $('lessonState').className = 'lesson-state';
+  renderPicker();
+  renderPractice();
+}
+
+function renderPractice() {
+  const p = learn.practice;
+  $('practice').classList.toggle('hidden', !p);
+  if (p) $('practiceText').textContent = `練習 ${p.jutsu.name}　第 ${p.i + 1} / ${p.jutsu.seals.length} 印`;
+  $('targetStep').textContent = p ? `${p.jutsu.name}　${p.i + 1} / ${p.jutsu.seals.length}` : SEALS[learn.seal].name;
+}
+
+function startPractice(j) {
+  learn.practice = { jutsu: j, i: 0 };
+  switchTab('learn');
+  selectSeal(j.seals[0]);
+}
+
+function stopPractice() {
+  learn.practice = null;
+  renderPractice();
+}
+
+function learnStep(a, now) {
+  const s = a.seals[learn.seal];
+  const items = $('checkList').children;
+  for (let i = 0; i < items.length; i++) {
+    const v = s.values[i];
+    items[i].className = a.hands === 0 ? '' : v >= 0.5 ? 'ok' : 'miss';
+  }
+  $('lessonMeter').style.width = `${Math.round(s.score * 100)}%`;
+  $('lessonMeter').parentElement.classList.toggle('pass', s.pass);
+  const pct = $('targetPct');
+  pct.textContent = `${Math.round(s.score * 100)}%`;
+  pct.classList.toggle('pass', s.pass);
+
+  if (learn.needRelease) {
+    if (!s.pass) learn.needRelease = false;
+    return;
+  }
+
+  const state = $('lessonState');
+  if (s.pass) {
+    learn.holdSince ||= now;
+    state.textContent = '很好，保持住。';
+    state.className = 'lesson-state pass';
+    if (now - learn.holdSince > HOLD_MS) learnSuccess();
+  } else {
+    learn.holdSince = 0;
+    state.className = 'lesson-state';
+    if (a.hands < 2) state.textContent = a.hands ? '只看到一隻手，把兩隻手都放進畫面。' : '把雙手放進畫面。';
+    else {
+      const miss = RULES[learn.seal].checks.find((_, i) => s.values[i] < 0.5);
+      state.textContent = miss ? `還差一點：${miss}` : '再穩一點。';
+    }
+  }
+}
+
+function learnSuccess() {
+  const s = learn.seal;
+  learn.done.add(s);
+  learn.needRelease = true;
+  learn.holdSince = 0;
+  sfx.seal();
+  showPop(SEALS[s].kanji);
+  localStorage.setItem(SEEN_KEY, '1');
+
+  const p = learn.practice;
+  if (p) {
+    p.i++;
+    if (p.i >= p.jutsu.seals.length) {
+      const j = p.jutsu;
+      stopPractice();
+      renderPicker();
+      $('lessonState').textContent = `成功施放${j.name}。到「忍術」頁不靠提示再試一次。`;
+      cast(j);
+    } else {
+      selectSeal(p.jutsu.seals[p.i]);
+      learn.needRelease = true;
+    }
+    return;
+  }
+  renderPicker();
+  $('lessonState').textContent = `${SEALS[s].name}完成。`;
+  $('lessonState').className = 'lesson-state pass';
+}
+
+function showPop(text) {
+  const el = $('pop');
+  el.textContent = text;
+  el.classList.remove('hidden');
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  clearTimeout(showPop.t);
+  showPop.t = setTimeout(() => el.classList.add('hidden'), 800);
+}
+
+// ---------------- HUD ----------------
+function updateNow(a, now) {
+  const k = $('nowKanji');
+  let label, score;
+  if (a.best) {
+    k.textContent = SEALS[a.best].kanji;
+    k.classList.add('on');
+    label = SEALS[a.best].name;
+    score = a.seals[a.best].score;
+  } else {
+    k.classList.remove('on');
+    if (a.closest) {
+      k.textContent = SEALS[a.closest].kanji;
+      score = a.seals[a.closest].score;
+      label = `最接近 ${SEALS[a.closest].name}`;
+    } else {
+      k.textContent = '・';
+      score = 0;
+      label = '沒有偵測到手';
+    }
+  }
+  $('nowName').textContent = label;
+  $('nowBar').style.width = `${Math.round(score * 100)}%`;
+
   const left = seq.buffer.length ? Math.max(0, 1 - (now - seq.lastCommitTime) / seq.timeoutMs) : 0;
   $('seqTimer').style.width = `${left * 100}%`;
-  if (seq.buffer.length && left === 0) renderSeqChips();
 }
 
-// models
+// ---------------- models ----------------
 async function createHandLandmarker(vision, delegate) {
   return HandLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: HAND_MODEL, delegate },
@@ -141,7 +300,7 @@ async function createHandLandmarker(vision, delegate) {
 }
 
 async function initModels() {
-  setStatus('載入手部模型中…');
+  setStatus('載入手部模型');
   const vision = await FilesetResolver.forVisionTasks(WASM);
   try { handLandmarker = await createHandLandmarker(vision, 'GPU'); }
   catch (e) { console.warn('GPU delegate failed, falling back to CPU', e); handLandmarker = await createHandLandmarker(vision, 'CPU'); }
@@ -164,42 +323,51 @@ async function start() {
     await video.play();
   } catch (e) {
     btn.disabled = false;
-    $('startMsg').textContent = '無法開啟鏡頭：請確認瀏覽器已允許使用攝影機，且沒有其他程式占用。';
-    setStatus('鏡頭開啟失敗', 'err');
+    $('startMsg').textContent = '鏡頭沒有開啟。請在網址列旁允許使用攝影機，並確認沒有其他程式正在使用鏡頭。';
+    setStatus('鏡頭沒有開啟', 'err');
     return;
   }
   try { await initModels(); }
   catch (e) {
     console.error(e);
     btn.disabled = false;
-    $('startMsg').textContent = '模型載入失敗，請檢查網路後重新整理頁面。';
-    setStatus('模型載入失敗', 'err');
+    $('startMsg').textContent = '模型下載失敗。確認網路連線後重新整理頁面。';
+    setStatus('模型下載失敗', 'err');
     return;
   }
   W = canvas.width = video.videoWidth;
   H = canvas.height = video.videoHeight;
   personCanvas.width = W; personCanvas.height = H;
-  $('startOverlay').classList.add('hidden');
+  $('intro').classList.add('hidden');
   running = true;
-  setStatus(clf.total ? '鏡頭運作中' : '鏡頭運作中・請先訓練手印', 'ok');
-  renderSealList();
-  if (!clf.total) switchTab('train');
-  requestAnimationFrame(loop);
+  setStatus('鏡頭運作中', 'ok');
+  selectSeal(learn.seal);
+  if (!localStorage.getItem(SEEN_KEY)) switchTab('learn');
+  updateTargetHud();
 }
 
-// main loop
+// ---------------- main loop ----------------
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
+  const t = now / 1000;
+
+  if (!running) {
+    const i = Math.floor(t / PERIOD) % SEAL_ORDER.length;
+    paintDemo($('introCanvas'), SEAL_ORDER[i], t);
+    const k = SEALS[SEAL_ORDER[i]].kanji;
+    if ($('introKanji').textContent !== k) $('introKanji').textContent = k;
+  }
+  if (tab === 'learn') paintDemo($('lessonCanvas'), learn.seal, t);
+  if (!running) return;
+  if (tab === 'learn') paintDemo($('targetCanvas'), learn.seal, t);
 
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    const res = handLandmarker.detectForVideo(video, now);
-    onHands(res, now);
-    if (segmenter && fx.clone.alpha > 0) {
-      segmenter.segmentForVideo(video, now, onMask);
-    } else personReady = false;
+    onHands(handLandmarker.detectForVideo(video, now), now);
+    if (segmenter && fx.clone.alpha > 0) segmenter.segmentForVideo(video, now, onMask);
+    else personReady = false;
   }
 
   const env = { W, H, hands: screenHands, onPoof: () => sfx.poof() };
@@ -213,18 +381,10 @@ function loop(now) {
 function onHands(res, now) {
   const hands = res.landmarks ?? [];
   screenHands = hands.map((h) => h.map((p) => ({ x: (1 - p.x) * W, y: p.y * H })));
-  const feat = extractFeatures(hands, W / H);
-
-  if (rec) {
-    if (rec.phase === 'record' && feat) { clf.add(rec.seal, feat); rec.got++; }
-    return;
-  }
-
-  const pred = clf.predict(feat);
-  const label = pred.confidence >= MIN_CONF ? pred.label : null;
-  const r = seq.update(label, now);
-  handleSeqResult(r);
-  updateHud(pred, now);
+  const a = analyze(res, W / H, tol);
+  if (tab === 'learn') learnStep(a, now);
+  else handleSeqResult(seq.update(a.best, now));
+  updateNow(a, now);
 }
 
 function handleSeqResult(r) {
@@ -237,11 +397,11 @@ function cast(j) {
   fx.trigger(j, { W, H, hands: screenHands });
   sfx[j.id]?.();
   if (j.id === 'clone') sfx.poof();
+  seq.reset();
   renderSeqChips();
   updateJutsuProgress();
   const card = $(`card-${j.id}`);
-  if (card) { card.classList.add('casting'); setTimeout(() => card.classList.remove('casting'), 1500); }
-  setTimeout(() => { if (!seq.buffer.length) $('seqChips').innerHTML = ''; }, 300);
+  if (card) { card.classList.add('casting'); setTimeout(() => card.classList.remove('casting'), 2000); }
 }
 
 function onMask(result) {
@@ -251,10 +411,7 @@ function onMask(result) {
   if (maskCanvas.width !== mw || maskCanvas.height !== mh) { maskCanvas.width = mw; maskCanvas.height = mh; }
   const data = mask.getAsFloat32Array();
   const img = mctx.createImageData(mw, mh);
-  for (let i = 0; i < data.length; i++) {
-    const a = Math.min(1, Math.max(0, (data[i] - 0.35) / 0.3)); // soften edges
-    img.data[i * 4 + 3] = a * 255;
-  }
+  for (let i = 0; i < data.length; i++) img.data[i * 4 + 3] = Math.min(1, Math.max(0, (data[i] - 0.35) / 0.3)) * 255;
   mctx.putImageData(img, 0, 0);
   pctx.globalCompositeOperation = 'source-over';
   pctx.clearRect(0, 0, W, H);
@@ -278,8 +435,7 @@ function render(env) {
   ctx.scale(-1, 1);
   ctx.drawImage(video, 0, 0, W, H);
   if (fx.clone.alpha > 0 && personReady) {
-    const slots = [...fx.clone.slots].sort((a, b) => a.s - b.s);
-    for (const s of slots) {
+    for (const s of [...fx.clone.slots].sort((a, b) => a.s - b.s)) {
       const dw = W * s.s, dh = H * s.s;
       ctx.globalAlpha = fx.clone.alpha * (s.s < 0.9 ? 0.85 : 1);
       ctx.filter = s.s < 0.9 ? 'brightness(0.8) saturate(0.9)' : 'none';
@@ -291,15 +447,15 @@ function render(env) {
   }
   ctx.restore();
 
-  if ($('showSkel').checked && !fx.busy) drawSkeleton();
+  if (!fx.busy) drawSkeleton();
   fx.draw(ctx, env);
 }
 
 function drawSkeleton() {
   ctx.save();
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(239,230,210,0.7)';
-  ctx.fillStyle = '#d2452c';
+  ctx.strokeStyle = 'rgba(228,220,200,0.75)';
+  ctx.fillStyle = '#e3b23c';
   for (const h of screenHands) {
     ctx.beginPath();
     for (const { start, end } of HandLandmarker.HAND_CONNECTIONS) {
@@ -312,116 +468,61 @@ function drawSkeleton() {
   ctx.restore();
 }
 
-// recording
-function recordSeal(seal) {
-  if (!running || rec) return;
-  const COUNT = 3, DURATION = 2500;
-  rec = { seal, phase: 'count', got: 0 };
-  $('recOverlay').classList.remove('hidden');
-  $('recKanji').textContent = SEALS[seal].kanji;
-  $('recBar').style.width = '0%';
-  let n = COUNT;
-  const tick = () => {
-    if (n > 0) {
-      $('recText').textContent = `請結「${SEALS[seal].name}」… ${n}`;
-      n--;
-      setTimeout(tick, 1000);
-      return;
-    }
-    rec.phase = 'record';
-    sfx.seal();
-    const t0 = performance.now();
-    const prog = () => {
-      const p = (performance.now() - t0) / DURATION;
-      $('recBar').style.width = `${Math.min(1, p) * 100}%`;
-      $('recText').textContent = `錄製中… ${rec.got} 筆（手可以小幅移動）`;
-      if (p < 1) requestAnimationFrame(prog);
-      else finish();
-    };
-    requestAnimationFrame(prog);
-  };
-  const finish = () => {
-    const got = rec.got;
-    rec = null;
-    $('recOverlay').classList.add('hidden');
-    save();
-    renderAll();
-    setStatus(got ? `已錄製 ${SEALS[seal].name} ${got} 筆` : '沒有偵測到手，請把手放在畫面中再試一次', got ? 'ok' : 'err');
-  };
-  tick();
+// ---------------- tabs and events ----------------
+function updateTargetHud() {
+  $('hudTarget').classList.toggle('hidden', !(running && tab === 'learn'));
 }
 
-// events
 function switchTab(name) {
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  tab = name;
+  document.querySelectorAll('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
   document.querySelectorAll('.tab-body').forEach((b) => b.classList.toggle('hidden', b.id !== `tab-${name}`));
+  if (name !== 'learn' && learn.practice) stopPractice();
+  seq.reset();
+  renderSeqChips();
+  updateJutsuProgress();
+  updateTargetHud();
 }
 
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
 $('startBtn').addEventListener('click', start);
+$('practiceStop').addEventListener('click', stopPractice);
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('button');
-  if (!t) return;
-  if (t.dataset.rec) recordSeal(t.dataset.rec);
-  if (t.dataset.clear) {
-    if (confirm(`確定清除「${SEALS[t.dataset.clear].name}」的所有樣本？`)) { clf.clear(t.dataset.clear); save(); renderAll(); }
-  }
-  if (t.dataset.try) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.pick) { if (learn.practice) stopPractice(); selectSeal(b.dataset.pick); }
+  if (b.dataset.practice) startPractice(JUTSU.find((j) => j.id === b.dataset.practice));
+  if (b.dataset.try) {
     sfx.unlock();
-    const j = JUTSU.find((x) => x.id === t.dataset.try);
-    if (running) cast(j);
-    else setStatus('請先開啟鏡頭', 'err');
+    if (running) cast(JUTSU.find((j) => j.id === b.dataset.try));
+    else setStatus('先開啟鏡頭才能看特效', 'err');
   }
 });
 
-$('clearAllBtn').addEventListener('click', () => {
-  if (confirm('確定清除所有手印樣本？')) { clf.clear(); save(); renderAll(); }
+$('tolRange').addEventListener('input', (e) => {
+  tol[learn.seal] = parseFloat(e.target.value);
+  saveTol();
+});
+$('tolReset').addEventListener('click', () => {
+  delete tol[learn.seal];
+  $('tolRange').value = 1;
+  saveTol();
 });
 
-$('exportBtn').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(clf.toJSON())], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'jutsu-samples.json';
-  a.click();
-  URL.revokeObjectURL(a.href);
-});
-
-$('importFile').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    clf.load(JSON.parse(await file.text()));
-    save();
-    renderAll();
-    setStatus(`已匯入 ${clf.total} 筆樣本`, 'ok');
-  } catch (err) {
-    setStatus(`匯入失敗：${err.message}`, 'err');
-  }
-  e.target.value = '';
-});
-
-$('strict').addEventListener('input', (e) => {
-  const v = parseFloat(e.target.value);
-  clf.thresholdScale = 1 / v;
-  $('strictVal').textContent = v.toFixed(1);
-});
-$('sound').addEventListener('change', (e) => { sfx.enabled = e.target.checked; });
-
-// keyboard simulation
-const KEY_SEALS = TRAIN_SEALS.filter((s) => s !== REST);
+// keyboard simulation, for testing without hands
 document.addEventListener('keydown', (e) => {
-  if (!running || rec || e.target.tagName === 'INPUT') return;
+  if (!running || e.target.tagName === 'INPUT') return;
+  if (tab === 'learn') {
+    if (e.key === ' ') { e.preventDefault(); learnSuccess(); }
+    return;
+  }
   if (e.key === 'Escape') { seq.reset(); renderSeqChips(); updateJutsuProgress(); return; }
   const i = parseInt(e.key, 10) - 1;
-  if (i >= 0 && i < KEY_SEALS.length) {
-    const r = seq.inject(KEY_SEALS[i], performance.now());
-    handleSeqResult(r);
-  }
+  if (i >= 0 && i < SEAL_ORDER.length) handleSeqResult(seq.inject(SEAL_ORDER[i], performance.now()));
 });
 
-$('minSamples').textContent = MIN_SAMPLES;
-$('keyHint').innerHTML = KEY_SEALS.map((s, i) => `<kbd>${i + 1}</kbd>${SEALS[s].kanji}`).join(' ');
-load();
-renderAll();
+$('keyHint').innerHTML = SEAL_ORDER.map((s, i) => `<kbd>${i + 1}</kbd>${SEALS[s].kanji}`).join(' ');
+renderJutsuList();
+selectSeal(learn.seal);
+requestAnimationFrame(loop);

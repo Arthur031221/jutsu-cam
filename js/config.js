@@ -1,13 +1,15 @@
 export const REST = 'rest';
 
+// Simplified seals: every finger that matters stays visible to the camera.
 export const SEALS = {
-  rest: { kanji: '休', name: '休息（非手印）', hint: '雙手自然放鬆、隨意擺動。用來讓系統學會「這不是手印」，減少誤判。' },
-  tora: { kanji: '寅', name: '虎印', hint: '雙手十指交扣，兩手食指與中指併攏朝上。' },
-  mi:   { kanji: '巳', name: '蛇印', hint: '雙手十指交扣緊握，像合掌禱告但手指互扣。' },
-  uma:  { kanji: '午', name: '馬印', hint: '兩手食指相抵朝上、兩拇指相抵朝下，形成倒三角，其餘手指交扣。' },
-  inu:  { kanji: '戌', name: '戌印', hint: '左手握拳，右手攤平蓋在左拳上方。' },
-  i:    { kanji: '亥', name: '亥印', hint: '雙手掌心朝下、手背朝上，兩手指尖互相觸碰。' },
+  tora: { kanji: '寅', name: '寅印', hint: '雙手食指、中指併攏伸直，其餘手指收起。兩手並排靠攏，指尖朝上。' },
+  mi:   { kanji: '巳', name: '巳印', hint: '雙手握拳，兩個拳頭左右並排靠在一起。' },
+  uma:  { kanji: '午', name: '午印', hint: '雙手只伸出食指與拇指。兩手食指指尖在上方相碰、拇指指尖在下方相碰，圍出一個三角形。' },
+  inu:  { kanji: '戌', name: '戌印', hint: '一手握拳放在胸前，另一手四指併攏伸直，手掌朝下平放在拳頭上方。' },
+  i:    { kanji: '亥', name: '亥印', hint: '雙手四指併攏伸直、手掌朝下，指尖朝向對方，在胸前讓兩手中指指尖相碰。' },
 };
+
+export const SEAL_ORDER = ['tora', 'mi', 'uma', 'inu', 'i'];
 
 // A sequence must not be the tail of another one, or the shorter jutsu fires first.
 export const JUTSU = [
@@ -44,7 +46,3 @@ export const JUTSU = [
     desc: '煙霧散開後，畫面中出現你的分身。',
   },
 ];
-
-export const TRAIN_SEALS = [REST, ...new Set(JUTSU.flatMap((j) => j.seals))];
-
-export const MIN_SAMPLES = 20;
