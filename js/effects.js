@@ -198,7 +198,7 @@ export class EffectEngine {
     }
   }
 
-  _draw_fire(ctx, fx, env) {
+  _draw_fire(ctx, fx, env, copy = false) {
     const S = Math.min(env.W, env.H);
     if (fx.t < 0.35) {
       const r = lerp(6, 0.05 * S, fx.t / 0.35);
@@ -208,8 +208,10 @@ export class EffectEngine {
     }
     const fade = clamp((fx.dur - fx.t) / 1.0, 0, 1);
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgba(200,40,0,${0.3 * fade})`;
-    ctx.fillRect(0, 0, env.W, env.H);
+    if (!copy) {
+      ctx.fillStyle = `rgba(200,40,0,${0.3 * fade})`;
+      ctx.fillRect(0, 0, env.W, env.H);
+    }
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = fade;
     const r = fx.r * (1 + 0.05 * Math.sin(fx.t * 27));
@@ -237,11 +239,13 @@ export class EffectEngine {
     if (Math.random() < 0.08 * fx.fade) { this.flash = 0.3; this.flashColor = '180,205,255'; this.shake = Math.max(this.shake, 5); }
   }
 
-  _draw_chidori(ctx, fx, env) {
+  _draw_chidori(ctx, fx, env, copy = false) {
     const S = Math.min(env.W, env.H), f = fx.fade ?? 1, { x, y } = fx.hand;
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgba(4,10,36,${0.4 * f})`;
-    ctx.fillRect(0, 0, env.W, env.H);
+    if (!copy) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = `rgba(4,10,36,${0.4 * f})`;
+      ctx.fillRect(0, 0, env.W, env.H);
+    }
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = f;
     const g = (0.2 + 0.05 * Math.sin(fx.t * 60) + rand(0, 0.04)) * S;
@@ -267,6 +271,8 @@ export class EffectEngine {
 
   // --- 影分身之術 ---
   _update_clone(fx, dt, env) {
+    // stay out as long as another jutsu is running, so the clones can join in
+    if (this.effects.some((e) => e.id !== 'clone')) fx.dur = Math.max(fx.dur, fx.t + 1.5);
     const appear = clamp((fx.t - 0.2) / 0.25, 0, 1);
     const vanish = clamp((fx.dur - 0.3 - fx.t) / 0.3, 0, 1);
     this.clone.alpha = Math.min(appear, vanish);
@@ -387,8 +393,9 @@ export class EffectEngine {
     return fx ? { state: fx.state ?? 'hold', level: fx.level ?? 0 } : null;
   }
 
-  _draw_rasengan(ctx, fx, env) {
+  _draw_rasengan(ctx, fx, env, copy = false) {
     if (fx.state === 'boom') {
+      if (copy) return;
       const k = fx.tState / 1.1, S = Math.min(env.W, env.H);
       ctx.globalCompositeOperation = 'lighter';
       for (const [d, w] of [[0, 18], [0.12, 8]]) {
@@ -443,6 +450,18 @@ export class EffectEngine {
   shakeOffset() {
     return { x: rand(-1, 1) * this.shake, y: rand(-1, 1) * this.shake };
   }
+
+  /**
+   * Draws the jutsu bodies (no particles, tints or flashes) again in a clone's
+   * coordinate frame, so each clone appears to cast along with you.
+   */
+  drawCopies(ctx, env) {
+    ctx.save();
+    for (const fx of this.effects) if (fx.id !== 'clone') this[`_draw_${fx.id}`]?.(ctx, fx, env, true);
+    ctx.restore();
+  }
+
+  get mirrored() { return this.has('clone') && this.effects.some((e) => e.id !== 'clone'); }
 
   draw(ctx, env) {
     ctx.save();

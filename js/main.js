@@ -509,6 +509,16 @@ function onMask(result) {
   personReady = true;
 }
 
+const copyCanvas = document.createElement('canvas');
+function copyLayer(env) {
+  if (copyCanvas.width !== W || copyCanvas.height !== H) { copyCanvas.width = W; copyCanvas.height = H; }
+  const c = copyCanvas.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, W, H);
+  fx.drawCopies(c, env);
+  return copyCanvas;
+}
+
 function render(env) {
   const off = fx.shakeOffset();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -522,13 +532,24 @@ function render(env) {
   ctx.scale(-1, 1);
   ctx.drawImage(video, 0, 0, W, H);
   if (fx.clone.alpha > 0 && personReady) {
+    // far clones first; each clone also repeats whatever jutsu is active
+    const copies = fx.mirrored ? copyLayer(env) : null;
     for (const s of [...fx.clone.slots].sort((a, b) => a.s - b.s)) {
       const dw = W * s.s, dh = H * s.s;
-      ctx.globalAlpha = fx.clone.alpha * (s.s < 0.9 ? 0.85 : 1);
+      const alpha = fx.clone.alpha * (s.s < 0.9 ? 0.85 : 1);
+      ctx.globalAlpha = alpha;
       ctx.filter = s.s < 0.9 ? 'brightness(0.8) saturate(0.9)' : 'none';
       ctx.drawImage(personCanvas, W / 2 - dw / 2 + s.dx * W, H - dh, dw, dh);
+      ctx.filter = 'none';
+      if (copies) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, off.x, off.y);
+        // the same placement as the clone image, expressed in screen (unmirrored) coordinates
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(copies, W / 2 - (W * s.s) / 2 - s.dx * W, H * (1 - s.s), W * s.s, H * s.s);
+        ctx.restore();
+      }
     }
-    ctx.filter = 'none';
     ctx.globalAlpha = 1;
     ctx.drawImage(personCanvas, 0, 0, W, H); // real person stays in front
   }

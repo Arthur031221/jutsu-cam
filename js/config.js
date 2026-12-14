@@ -39,7 +39,7 @@ export const JUTSU = [
     name: '影分身之術',
     seals: ['juji'],
     color: '#f2efe6',
-    desc: '白煙散開，分身出現在你身邊。',
+    desc: '白煙散開，分身出現在你身邊。接著放其他忍術，分身會跟著一起放。',
   },
   {
     id: 'rasengan',

@@ -76,3 +76,18 @@ test('without any hands it plays as a demo: grows, then is thrown', () => {
   for (let i = 0; i < 60; i++) fx.update(DT, env);
   assert.ok(events.includes('throw') && events.includes('boom'), events.join());
 });
+
+test('shadow clones stay out while a Rasengan is held and are mirrored onto it', () => {
+  const fx = new EffectEngine();
+  const env = { W, H, hands: [hand(640, 300), hand(640, 500)], onRasengan() {} };
+  fx.trigger({ id: 'clone' }, env);
+  fx.trigger(JUTSU, env);
+  assert.ok(fx.mirrored);
+  for (let i = 0; i < 30 * 15; i++) fx.update(DT, env); // well past the clone's own duration
+  assert.ok(fx.has('clone') && fx.has('rasengan'));
+  assert.ok(fx.clone.alpha > 0.99);
+  // once the Rasengan is gone the clones leave on their own
+  for (let i = 0; i < 30 * 4; i++) fx.update(DT, { ...env, hands: [] });
+  assert.equal(fx.has('rasengan'), false);
+  assert.equal(fx.has('clone'), false);
+});
