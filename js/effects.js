@@ -14,13 +14,32 @@ function makeSprite(stops, size = 128) {
   return c;
 }
 
+/** Soft cloud: a few overlapping blobs so smoke reads as billows rather than discs. */
+function makeCloud(size = 160) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const blobs = [[0.5, 0.55, 0.3], [0.33, 0.5, 0.2], [0.67, 0.48, 0.21], [0.45, 0.35, 0.2], [0.6, 0.66, 0.2]];
+  for (const [x, y, r] of blobs) {
+    const grd = g.createRadialGradient(x * size, y * size, 0, x * size, y * size, r * size);
+    grd.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grd.addColorStop(0.6, 'rgba(240,240,240,0.7)');
+    grd.addColorStop(1, 'rgba(225,225,230,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, size, size);
+  }
+  return c;
+}
+
 function makeSprites() {
   return {
-    fire: makeSprite([[0, 'rgba(255,255,230,1)'], [0.2, 'rgba(255,220,90,0.95)'], [0.45, 'rgba(255,120,20,0.7)'], [0.75, 'rgba(200,30,0,0.25)'], [1, 'rgba(120,0,0,0)']]),
+    fire: makeSprite([[0, 'rgba(255,255,225,1)'], [0.18, 'rgba(255,225,110,0.95)'], [0.42, 'rgba(255,130,25,0.75)'], [0.72, 'rgba(210,40,0,0.3)'], [1, 'rgba(120,0,0,0)']]),
+    flame: makeSprite([[0, 'rgba(255,200,90,0.9)'], [0.4, 'rgba(255,100,10,0.6)'], [0.8, 'rgba(180,20,0,0.15)'], [1, 'rgba(100,0,0,0)']], 64),
     ember: makeSprite([[0, 'rgba(255,240,180,1)'], [0.4, 'rgba(255,140,30,0.6)'], [1, 'rgba(255,60,0,0)']], 32),
-    elec: makeSprite([[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(180,210,255,0.8)'], [0.6, 'rgba(90,120,255,0.3)'], [1, 'rgba(60,40,255,0)']]),
-    water: makeSprite([[0, 'rgba(240,255,255,0.95)'], [0.35, 'rgba(120,210,255,0.7)'], [1, 'rgba(0,110,255,0)']], 48),
-    smoke: makeSprite([[0, 'rgba(235,235,235,0.85)'], [0.5, 'rgba(200,200,205,0.5)'], [1, 'rgba(180,180,190,0)']]),
+    elec: makeSprite([[0, 'rgba(255,255,255,1)'], [0.22, 'rgba(190,220,255,0.85)'], [0.55, 'rgba(90,140,255,0.3)'], [1, 'rgba(60,80,255,0)']]),
+    chakra: makeSprite([[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(170,225,255,0.9)'], [0.65, 'rgba(60,150,255,0.35)'], [1, 'rgba(20,90,255,0)']]),
+    smoke: makeCloud(),
+    soot: makeSprite([[0, 'rgba(70,62,58,0.55)'], [0.6, 'rgba(60,55,52,0.3)'], [1, 'rgba(50,50,50,0)']], 64),
   };
 }
 
@@ -31,11 +50,11 @@ export function palmCenter(hand) {
   return { x: x / ids.length, y: y / ids.length };
 }
 
-function handsCenter(env) {
-  if (!env.hands.length) return null;
+function handsCenter(hands) {
+  if (!hands.length) return null;
   let x = 0, y = 0;
-  for (const h of env.hands) { const p = palmCenter(h); x += p.x; y += p.y; }
-  return { x: x / env.hands.length, y: y / env.hands.length };
+  for (const h of hands) { const p = palmCenter(h); x += p.x; y += p.y; }
+  return { x: x / hands.length, y: y / hands.length };
 }
 
 // Jagged bolt via midpoint displacement.
@@ -46,17 +65,27 @@ function boltPath(x1, y1, x2, y2, rough, depth = 5) {
     const next = [pts[0]];
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
-      const mx = (ax + bx) / 2, my = (ay + by) / 2;
-      const nx = -(by - ay), ny = bx - ax;
-      const len = Math.hypot(nx, ny) || 1;
-      const o = rand(-off, off);
-      next.push([mx + (nx / len) * o, my + (ny / len) * o], pts[i + 1]);
+      const nx = -(by - ay), ny = bx - ax, len = Math.hypot(nx, ny) || 1, o = rand(-off, off);
+      next.push([(ax + bx) / 2 + (nx / len) * o, (ay + by) / 2 + (ny / len) * o], pts[i + 1]);
     }
     pts = next;
     off /= 2;
   }
   return pts;
 }
+
+function strokeBolt(ctx, pts, scale = 1) {
+  for (const [w, col] of [[9 * scale, 'rgba(70,120,255,0.3)'], [3.5 * scale, 'rgba(175,215,255,0.9)'], [1.4 * scale, '#fff']]) {
+    ctx.lineWidth = w;
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  }
+}
+
+export const DURATION = { fire: 4.4, chidori: 8, clone: 8, rasengan: 7 };
 
 export class EffectEngine {
   constructor() {
@@ -66,55 +95,52 @@ export class EffectEngine {
     this.shake = 0;
     this.flash = 0;
     this.flashColor = '255,255,255';
-    this.banner = null;
     this.clone = { alpha: 0, slots: [] };
   }
 
   get busy() { return this.effects.length > 0; }
+  has(id) { return this.effects.some((e) => e.id === id); }
 
   trigger(jutsu, env) {
-    this.banner = { text: jutsu.name, color: jutsu.color, t: 0, dur: 2.4 };
-    const fx = { id: jutsu.id, t: 0, anchor: handsCenter(env) ?? { x: env.W / 2, y: env.H / 2 } };
-    fx.dur = { fire: 3.6, lightning: 6, water: 5.2, clone: 7 }[jutsu.id] ?? 3;
+    const anchor = handsCenter(env.hands) ?? { x: env.W / 2, y: env.H / 2 };
+    const fx = { id: jutsu.id, t: 0, dur: DURATION[jutsu.id] ?? 3, anchor };
+    if (jutsu.id === 'fire') fx.mouth = env.mouth ?? { x: anchor.x, y: anchor.y - env.H * 0.15 };
     if (jutsu.id === 'clone') {
-      this.clone.slots = [
-        { dx: -0.3, s: 0.92 }, { dx: 0.3, s: 0.92 },
-        { dx: -0.56, s: 0.8 }, { dx: 0.56, s: 0.8 },
-      ];
+      this.clone.slots = [{ dx: -0.3, s: 0.92 }, { dx: 0.3, s: 0.92 }, { dx: -0.56, s: 0.8 }, { dx: 0.56, s: 0.8 }];
       for (const s of this.clone.slots) this._poof(env.W / 2 + s.dx * env.W, env.H * 0.55, env);
-      fx.poofOut = false;
+      this._poof(anchor.x, anchor.y, env, 0.6);
+      this.flash = 0.25;
+      this.flashColor = '255,255,255';
     }
     this.effects = this.effects.filter((e) => e.id !== jutsu.id);
     this.effects.push(fx);
   }
 
   _spawn(p) {
-    if (this.particles.length > 2500) return;
-    this.particles.push({ vx: 0, vy: 0, drag: 0.98, g: 0, grow: 0, blend: 'lighter', alpha: 1, ...p, age: 0 });
+    if (this.particles.length > 3000) return;
+    this.particles.push({ vx: 0, vy: 0, drag: 0.98, g: 0, grow: 0, blend: 'lighter', alpha: 1, rot: 0, ...p, age: 0 });
   }
 
-  _poof(x, y, env) {
-    const s = Math.min(env.W, env.H);
-    for (let i = 0; i < 45; i++) {
-      const a = rand(0, Math.PI * 2), v = rand(40, 320);
-      this._spawn({ x: x + rand(-30, 30), y: y + rand(-80, 80), vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: rand(0.6, 1.3),
-        size: rand(0.12, 0.25) * s, grow: s * 0.25, sprite: 'smoke', blend: 'source-over', drag: 0.92, alpha: 0.9 });
+  _poof(x, y, env, scale = 1) {
+    const s = Math.min(env.W, env.H) * scale;
+    for (let i = 0; i < 26; i++) {
+      const a = rand(0, Math.PI * 2), v = rand(60, 380) * scale;
+      this._spawn({ x: x + rand(-20, 20), y: y + rand(-60, 60), vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.7 - 30,
+        life: rand(0.55, 1.0), size: rand(0.2, 0.34) * s, grow: s * 0.35, sprite: 'smoke', blend: 'source-over', drag: 0.88, alpha: 0.95 });
     }
   }
 
   update(dt, env) {
     this.shake *= Math.pow(0.02, dt);
     this.flash = Math.max(0, this.flash - dt * 2.5);
-    if (this.banner) { this.banner.t += dt; if (this.banner.t > this.banner.dur) this.banner = null; }
-
     for (const fx of this.effects) {
       fx.t += dt;
-      const c = handsCenter(env);
+      const c = handsCenter(env.hands);
       if (c) fx.anchor = { x: lerp(fx.anchor.x, c.x, 0.35), y: lerp(fx.anchor.y, c.y, 0.35) };
       this[`_update_${fx.id}`]?.(fx, dt, env);
     }
     this.effects = this.effects.filter((fx) => fx.t < fx.dur);
-    if (!this.effects.some((e) => e.id === 'clone')) this.clone.alpha = 0;
+    if (!this.has('clone')) this.clone.alpha = 0;
 
     for (const p of this.particles) {
       p.age += dt;
@@ -127,160 +153,177 @@ export class EffectEngine {
     this.particles = this.particles.filter((p) => p.age < p.life);
   }
 
-  // --- fire ---
+  // --- 火遁・豪火球之術: a stream of fire from the mouth that swells into a huge ball ---
   _update_fire(fx, dt, env) {
-    const s = Math.min(env.W, env.H);
-    const charge = 0.8;
-    if (fx.t < charge) {
-      for (let i = 0; i < 6; i++) {
-        const a = rand(0, Math.PI * 2), r = rand(0.15, 0.3) * s;
-        const x = fx.anchor.x + Math.cos(a) * r, y = fx.anchor.y + Math.sin(a) * r;
-        this._spawn({ x, y, vx: (fx.anchor.x - x) * 2.2, vy: (fx.anchor.y - y) * 2.2, life: 0.45, size: rand(10, 26), sprite: 'ember', drag: 1 });
+    const S = Math.min(env.W, env.H);
+    if (env.mouth) fx.mouth = { x: lerp(fx.mouth.x, env.mouth.x, 0.3), y: lerp(fx.mouth.y, env.mouth.y, 0.3) };
+    const m = fx.mouth;
+    const INHALE = 0.35;
+    if (fx.t < INHALE) {
+      for (let i = 0; i < 4; i++) {
+        const a = rand(0, Math.PI * 2), r = rand(0.06, 0.14) * S;
+        const x = m.x + Math.cos(a) * r, y = m.y + Math.sin(a) * r;
+        this._spawn({ x, y, vx: (m.x - x) * 3, vy: (m.y - y) * 3, life: 0.3, size: rand(8, 18), sprite: 'ember', drag: 1 });
       }
+      return;
+    }
+    if (!fx.blown) { fx.blown = true; this.shake = 22; this.flash = 0.7; this.flashColor = '255,190,110'; }
+    const grow = easeOut((fx.t - INHALE) / 1.3);
+    const target = { x: lerp(m.x, env.W / 2, 0.35), y: lerp(m.y, env.H * 0.52, 0.5) };
+    fx.cx = lerp(m.x, target.x, grow);
+    fx.cy = lerp(m.y, target.y, grow);
+    fx.r = lerp(0.03, 0.46, grow) * S;
+    const live = fx.t < fx.dur - 1.0;
+    if (live) {
+      // stream from the mouth into the ball
+      for (let i = 0; i < 10; i++) {
+        const k = Math.random();
+        this._spawn({ x: lerp(m.x, fx.cx, k) + rand(-8, 8), y: lerp(m.y, fx.cy, k) + rand(-8, 8), vx: rand(-60, 60), vy: rand(-90, 10),
+          life: rand(0.2, 0.45), size: lerp(0.04, 0.14, k) * S, grow: S * 0.1, sprite: 'flame', blend: 'source-over', alpha: 0.85, drag: 0.92, g: -150 });
+      }
+      // rolling edge of the ball
+      for (let i = 0; i < 30; i++) {
+        const a = rand(0, Math.PI * 2), rr = fx.r * rand(0.55, 1.0), v = rand(60, 260);
+        this._spawn({ x: fx.cx + Math.cos(a) * rr, y: fx.cy + Math.sin(a) * rr, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 70,
+          life: rand(0.35, 0.8), size: rand(0.06, 0.15) * S, grow: S * 0.12, drag: 0.94, g: -160,
+          ...(i % 7 ? { sprite: 'flame', blend: 'source-over', alpha: 0.8 } : { sprite: 'fire' }) });
+      }
+      if (Math.random() < 0.35) this.shake = Math.max(this.shake, 9);
     } else {
-      if (!fx.blasted) { fx.blasted = true; this.shake = 28; this.flash = 0.9; this.flashColor = '255,200,120'; fx.origin = { ...fx.anchor }; }
-      const p = easeOut((fx.t - charge) / 1.2);
-      fx.cx = lerp(fx.origin.x, env.W / 2, p * 0.6);
-      fx.cy = lerp(fx.origin.y, env.H / 2, p * 0.6);
-      fx.r = lerp(0.08, 0.42, p) * s;
-      if (fx.t < fx.dur - 0.7) {
-        for (let i = 0; i < 26; i++) {
-          const a = rand(0, Math.PI * 2), v = rand(80, 520);
-          this._spawn({ x: fx.cx + Math.cos(a) * fx.r * 0.6, y: fx.cy + Math.sin(a) * fx.r * 0.6, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60,
-            life: rand(0.5, 1.1), size: rand(0.05, 0.13) * s, grow: s * 0.12, sprite: 'fire', drag: 0.95, g: -120 });
-        }
-        if (Math.random() < 0.3) this.shake = Math.max(this.shake, 10);
+      for (let i = 0; i < 5; i++) {
+        const a = rand(0, Math.PI * 2), rr = fx.r * rand(0, 0.9);
+        this._spawn({ x: fx.cx + Math.cos(a) * rr, y: fx.cy + Math.sin(a) * rr, vx: rand(-40, 40), vy: rand(-140, -60),
+          life: rand(0.8, 1.4), size: rand(0.08, 0.16) * S, grow: S * 0.15, sprite: 'soot', blend: 'source-over', drag: 0.97, alpha: 0.8 });
       }
     }
   }
 
   _draw_fire(ctx, fx, env) {
-    const s = Math.min(env.W, env.H);
-    if (fx.t < 0.8) {
-      const r = lerp(10, 0.1 * s, fx.t / 0.8) * (1 + 0.1 * Math.sin(fx.t * 40));
+    const S = Math.min(env.W, env.H);
+    if (fx.t < 0.35) {
+      const r = lerp(6, 0.05 * S, fx.t / 0.35);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.drawImage(this.sprites.fire, fx.anchor.x - r * 2, fx.anchor.y - r * 2, r * 4, r * 4);
+      ctx.drawImage(this.sprites.fire, fx.mouth.x - r * 2, fx.mouth.y - r * 2, r * 4, r * 4);
       return;
     }
-    const fade = clamp((fx.dur - fx.t) / 0.7, 0, 1);
+    const fade = clamp((fx.dur - fx.t) / 1.0, 0, 1);
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgba(255,90,0,${0.22 * fade})`;
+    ctx.fillStyle = `rgba(200,40,0,${0.3 * fade})`;
     ctx.fillRect(0, 0, env.W, env.H);
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = fade;
-    const r = fx.r * (1 + 0.06 * Math.sin(fx.t * 30));
-    ctx.drawImage(this.sprites.fire, fx.cx - r * 1.6, fx.cy - r * 1.6, r * 3.2, r * 3.2);
+    const r = fx.r * (1 + 0.05 * Math.sin(fx.t * 27));
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(this.sprites.flame, fx.cx - r * 1.7, fx.cy - r * 1.7, r * 3.4, r * 3.4);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = fade * 0.6;
     ctx.drawImage(this.sprites.fire, fx.cx - r, fx.cy - r, r * 2, r * 2);
     ctx.globalAlpha = 1;
   }
 
-  // --- lightning ---
-  _update_lightning(fx, dt, env) {
-    if (!fx.started) { fx.started = true; this.flash = 0.7; this.flashColor = '200,220,255'; }
-    const fade = clamp(fx.t / 0.2, 0, 1) * clamp((fx.dur - fx.t) / 0.5, 0, 1);
-    fx.fade = fade;
-    const hand = env.hands[0] ? palmCenter(env.hands[0]) : null;
-    if (hand) fx.hand = fx.hand ? { x: lerp(fx.hand.x, hand.x, 0.5), y: lerp(fx.hand.y, hand.y, 0.5) } : hand;
+  // --- 千鳥: dense lightning gathered in one hand ---
+  _update_chidori(fx, dt, env) {
+    if (!fx.started) { fx.started = true; this.flash = 0.8; this.flashColor = '200,220,255'; }
+    fx.fade = clamp(fx.t / 0.25, 0, 1) * clamp((fx.dur - fx.t) / 0.5, 0, 1);
+    // the anime holds Chidori in the lower hand
+    let hand = null;
+    for (const h of env.hands) { const p = palmCenter(h); if (!hand || p.y > hand.y) hand = p; }
+    if (hand) fx.hand = fx.hand ? { x: lerp(fx.hand.x, hand.x, 0.55), y: lerp(fx.hand.y, hand.y, 0.55) } : hand;
     fx.hand ??= { ...fx.anchor };
-    for (let i = 0; i < 5 * fade; i++) {
-      const a = rand(0, Math.PI * 2), v = rand(150, 600);
-      this._spawn({ x: fx.hand.x, y: fx.hand.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.15, 0.4), size: rand(6, 16), sprite: 'elec', drag: 0.9, g: 400 });
+    for (let i = 0; i < 8 * fx.fade; i++) {
+      const a = rand(0, Math.PI * 2), v = rand(200, 700);
+      this._spawn({ x: fx.hand.x, y: fx.hand.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.1, 0.3), size: rand(5, 13), sprite: 'elec', drag: 0.88, g: 500 });
     }
-    if (Math.random() < 0.06 * fade) { this.flash = 0.35; this.flashColor = '180,200,255'; this.shake = Math.max(this.shake, 6); }
+    if (Math.random() < 0.08 * fx.fade) { this.flash = 0.3; this.flashColor = '180,205,255'; this.shake = Math.max(this.shake, 5); }
   }
 
-  _draw_lightning(ctx, fx, env) {
-    const s = Math.min(env.W, env.H), fade = fx.fade ?? 1;
+  _draw_chidori(ctx, fx, env) {
+    const S = Math.min(env.W, env.H), f = fx.fade ?? 1, { x, y } = fx.hand;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgba(5,10,40,${0.35 * fade})`;
+    ctx.fillStyle = `rgba(4,10,36,${0.4 * f})`;
     ctx.fillRect(0, 0, env.W, env.H);
     ctx.globalCompositeOperation = 'lighter';
-    const g = (0.35 + 0.08 * Math.sin(fx.t * 50) + rand(0, 0.05)) * s;
-    ctx.globalAlpha = fade;
-    ctx.drawImage(this.sprites.elec, fx.hand.x - g, fx.hand.y - g, g * 2, g * 2);
-    const n = 3 + Math.floor(Math.random() * 4);
+    ctx.globalAlpha = f;
+    const g = (0.2 + 0.05 * Math.sin(fx.t * 60) + rand(0, 0.04)) * S;
+    ctx.drawImage(this.sprites.elec, x - g * 1.8, y - g * 1.8, g * 3.6, g * 3.6);
+    ctx.drawImage(this.sprites.elec, x - g * 0.6, y - g * 0.6, g * 1.2, g * 1.2);
     ctx.lineJoin = 'round';
-    for (let i = 0; i < n; i++) {
-      const a = rand(0, Math.PI * 2), len = rand(0.12, 0.45) * s;
-      const pts = boltPath(fx.hand.x, fx.hand.y, fx.hand.x + Math.cos(a) * len, fx.hand.y + Math.sin(a) * len, len * 0.35);
-      for (const [w, col] of [[10, 'rgba(80,110,255,0.35)'], [4, 'rgba(160,200,255,0.9)'], [1.6, 'rgba(255,255,255,1)']]) {
-        ctx.lineWidth = w;
-        ctx.strokeStyle = col;
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (const [x, y] of pts) ctx.lineTo(x, y);
-        ctx.stroke();
-      }
+    // a tight knot of short arcs around the palm
+    for (let i = 0; i < 14; i++) {
+      const a = rand(0, Math.PI * 2), len = rand(0.04, 0.16) * S, r0 = rand(0, 0.03) * S;
+      const pts = boltPath(x + Math.cos(a) * r0, y + Math.sin(a) * r0, x + Math.cos(a) * len, y + Math.sin(a) * len, len * 0.5, 4);
+      strokeBolt(ctx, pts, 0.7);
+    }
+    // a few long arcs, some reaching the floor
+    for (let i = 0; i < 3; i++) {
+      const down = Math.random() < 0.4;
+      const a = down ? rand(Math.PI * 0.3, Math.PI * 0.7) : rand(0, Math.PI * 2);
+      const len = down ? env.H - y : rand(0.2, 0.45) * S;
+      const pts = boltPath(x, y, x + Math.cos(a) * len, y + Math.sin(a) * len, len * 0.3, 6);
+      strokeBolt(ctx, pts, 1);
     }
     ctx.globalAlpha = 1;
   }
 
-  // --- water ---
-  _waterLevel(t, dur) {
-    if (t < 1.4) return easeOut(t / 1.4);
-    if (t < dur - 1.6) return 1;
-    return 1 - easeOut((t - (dur - 1.6)) / 1.6);
-  }
-
-  _update_water(fx, dt, env) {
-    const s = Math.min(env.W, env.H);
-    const level = this._waterLevel(fx.t, fx.dur) * env.H * 0.5;
-    fx.level = level;
-    if (fx.t < fx.dur - 1.6) {
-      for (let i = 0; i < 8; i++) {
-        const a = -Math.PI / 2 + rand(-0.5, 0.5), v = rand(400, 900);
-        this._spawn({ x: fx.anchor.x, y: fx.anchor.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.6, 1.2), size: rand(8, 22), sprite: 'water', drag: 0.99, g: 1200 });
-      }
-    }
-    for (let i = 0; i < 6 * (level / (env.H * 0.5)); i++) {
-      const x = rand(0, env.W);
-      this._spawn({ x, y: env.H - level + rand(-10, 10), vx: rand(-60, 60), vy: rand(-380, -120), life: rand(0.4, 0.9), size: rand(6, 0.03 * s), sprite: 'water', g: 900 });
-    }
-  }
-
-  _draw_water(ctx, fx, env) {
-    const level = fx.level ?? 0;
-    if (level <= 1) return;
-    const k = level / (env.H * 0.5);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgba(0,60,160,${0.18 * k})`;
-    ctx.fillRect(0, 0, env.W, env.H);
-    const layers = [
-      { off: 0.0, amp: 28, f: 0.008, sp: 2.2, a: 0.45 },
-      { off: 0.12, amp: 22, f: 0.012, sp: -3.1, a: 0.5 },
-      { off: 0.26, amp: 16, f: 0.017, sp: 4.0, a: 0.6 },
-    ];
-    for (const L of layers) {
-      const top = env.H - level * (1 - L.off);
-      const grd = ctx.createLinearGradient(0, top - L.amp, 0, env.H);
-      grd.addColorStop(0, `rgba(90,200,255,${L.a})`);
-      grd.addColorStop(1, `rgba(0,40,130,${L.a + 0.2})`);
-      ctx.fillStyle = grd;
-      ctx.beginPath();
-      ctx.moveTo(0, env.H);
-      for (let x = 0; x <= env.W; x += 12) {
-        const y = top + Math.sin(x * L.f + fx.t * L.sp) * L.amp + Math.sin(x * L.f * 2.3 - fx.t * L.sp * 0.7) * L.amp * 0.4;
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(env.W, env.H);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = `rgba(235,250,255,${0.55 * k})`;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-  }
-
-  // --- clone ---
+  // --- 影分身之術 ---
   _update_clone(fx, dt, env) {
-    const appear = clamp((fx.t - 0.25) / 0.35, 0, 1);
-    const vanish = clamp((fx.dur - 0.3 - fx.t) / 0.35, 0, 1);
+    const appear = clamp((fx.t - 0.2) / 0.25, 0, 1);
+    const vanish = clamp((fx.dur - 0.3 - fx.t) / 0.3, 0, 1);
     this.clone.alpha = Math.min(appear, vanish);
-    if (!fx.poofOut && fx.t > fx.dur - 0.7) {
+    if (!fx.poofOut && fx.t > fx.dur - 0.6) {
       fx.poofOut = true;
       for (const s of this.clone.slots) this._poof(env.W / 2 + s.dx * env.W, env.H * 0.55, env);
       env.onPoof?.();
     }
+  }
+
+  // --- 螺旋丸: a spinning sphere of chakra held between the hands ---
+  _update_rasengan(fx, dt, env) {
+    const S = Math.min(env.W, env.H);
+    fx.fade = clamp((fx.dur - fx.t) / 0.5, 0, 1);
+    fx.r = easeOut(fx.t / 0.9) * 0.12 * S * (1 + 0.04 * Math.sin(fx.t * 40));
+    fx.spin = (fx.spin ?? 0) + dt * 22;
+    for (let i = 0; i < 4; i++) {
+      const a = rand(0, Math.PI * 2), rr = fx.r * rand(1.1, 1.6), v = rand(300, 600);
+      this._spawn({ x: fx.anchor.x + Math.cos(a) * rr, y: fx.anchor.y + Math.sin(a) * rr, vx: -Math.sin(a) * v, vy: Math.cos(a) * v,
+        life: rand(0.15, 0.3), size: rand(4, 10), sprite: 'chakra', drag: 0.9 });
+    }
+    if (fx.t < 0.9) this.shake = Math.max(this.shake, 3);
+  }
+
+  _draw_rasengan(ctx, fx, env) {
+    const { x, y } = fx.anchor, r = fx.r, f = fx.fade;
+    if (r < 1) return;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = f;
+    ctx.drawImage(this.sprites.chakra, x - r * 3, y - r * 3, r * 6, r * 6);
+    // translucent shell
+    const shell = ctx.createRadialGradient(x, y, r * 0.2, x, y, r);
+    shell.addColorStop(0, 'rgba(230,248,255,0.9)');
+    shell.addColorStop(0.55, 'rgba(110,190,255,0.45)');
+    shell.addColorStop(1, 'rgba(60,140,255,0.15)');
+    ctx.fillStyle = shell;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    // spiral streaks: ellipses at different tilts, rotating fast
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 12; i++) {
+      const tilt = (i / 12) * Math.PI + fx.spin * 0.15;
+      const start = fx.spin + i * 1.7;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(tilt);
+      ctx.scale(1, 0.35 + 0.25 * Math.sin(i * 2.3));
+      ctx.strokeStyle = `rgba(${i % 2 ? '200,235,255' : '120,190,255'},0.8)`;
+      ctx.lineWidth = Math.max(1.2, r * 0.05);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (0.75 + 0.2 * Math.sin(i)), start, start + 1.8);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.drawImage(this.sprites.chakra, x - r * 0.5, y - r * 0.5, r, r);
+    ctx.globalAlpha = 1;
   }
 
   // --- render ---
@@ -291,46 +334,17 @@ export class EffectEngine {
   draw(ctx, env) {
     ctx.save();
     for (const fx of this.effects) this[`_draw_${fx.id}`]?.(ctx, fx, env);
-
     for (const p of this.particles) {
-      const k = 1 - p.age / p.life;
       ctx.globalCompositeOperation = p.blend;
-      ctx.globalAlpha = clamp(k * p.alpha, 0, 1);
-      const sz = p.size;
-      ctx.drawImage(this.sprites[p.sprite], p.x - sz / 2, p.y - sz / 2, sz, sz);
+      ctx.globalAlpha = clamp((1 - p.age / p.life) * p.alpha, 0, 1);
+      ctx.drawImage(this.sprites[p.sprite], p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
     ctx.globalAlpha = 1;
-
     if (this.flash > 0) {
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = `rgba(${this.flashColor},${this.flash * 0.6})`;
       ctx.fillRect(0, 0, env.W, env.H);
     }
-    ctx.globalCompositeOperation = 'source-over';
-    if (this.banner) this._drawBanner(ctx, env);
-    ctx.restore();
-  }
-
-  _drawBanner(ctx, env) {
-    const b = this.banner;
-    const inT = clamp(b.t / 0.25, 0, 1), outT = clamp((b.dur - b.t) / 0.4, 0, 1);
-    const scale = lerp(1.6, 1, easeOut(inT));
-    const size = Math.round(env.H * 0.085);
-    ctx.save();
-    ctx.globalAlpha = Math.min(inT, outT);
-    ctx.translate(env.W / 2, env.H * 0.14);
-    ctx.scale(scale, scale);
-    ctx.font = `900 ${size}px "Noto Serif TC", "Songti TC", serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = size * 0.16;
-    ctx.strokeStyle = 'rgba(10,8,6,0.9)';
-    ctx.strokeText(b.text, 0, 0);
-    ctx.shadowColor = b.color;
-    ctx.shadowBlur = size * 0.5;
-    ctx.fillStyle = '#fff8ea';
-    ctx.fillText(b.text, 0, 0);
     ctx.restore();
   }
 }

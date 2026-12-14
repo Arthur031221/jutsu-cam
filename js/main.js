@@ -1,13 +1,15 @@
-import { FilesetResolver, HandLandmarker, ImageSegmenter } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs';
+import { FilesetResolver, HandLandmarker, ImageSegmenter, FaceDetector } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs';
 import { SEALS, SEAL_ORDER, JUTSU } from './config.js';
 import { analyze, RULES } from './recognizer.js';
 import { SealSequencer } from './sequencer.js';
-import { EffectEngine } from './effects.js';
+import { EffectEngine, DURATION } from './effects.js';
 import { Sfx } from './audio.js';
+import { Calligraphy, BRUSH_FONT } from './calligraphy.js';
 import { POSES, relaxedFrom, lerpPose, drawPose, poseBounds } from './handmodel.js';
 
 const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm';
 const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
 const SEG_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 const TOL_KEY = 'jutsu-cam/tolerance/v1';
 const SEEN_KEY = 'jutsu-cam/seen-tutorial';
@@ -22,9 +24,16 @@ const ctx = canvas.getContext('2d');
 const seq = new SealSequencer({ jutsu: JUTSU });
 const fx = new EffectEngine();
 const sfx = new Sfx();
+const ink = new Calligraphy();
+ink.onStroke = () => sfx.brush();
 
 let handLandmarker = null;
 let segmenter = null;
+let faceDetector = null;
+let mouth = null;
+let frameNo = 0;
+let segTs = 0;
+const nextSegTs = (now) => (segTs = Math.max(segTs + 1, Math.round(now)));
 let running = false;
 let lastVideoTime = -1;
 let lastFrame = performance.now();
@@ -99,7 +108,7 @@ function renderJutsuList() {
     li.id = `card-${j.id}`;
     li.style.setProperty('--c', j.color);
     li.innerHTML = `
-      <div class="jutsu-el" aria-hidden="true">${j.element[0]}</div>
+      <div class="jutsu-el" aria-hidden="true">${j.name[0]}</div>
       <div class="jutsu-name">${j.name}</div>
       <div class="jutsu-desc">${j.desc}</div>
       <div>
@@ -311,6 +320,11 @@ async function initModels() {
     outputConfidenceMasks: true,
     outputCategoryMask: false,
   }).then((s) => { segmenter = s; }).catch((e) => console.warn('segmenter failed to load', e));
+  // face detector finds the mouth for the fireball
+  FaceDetector.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
+    runningMode: 'VIDEO',
+  }).then((f) => { faceDetector = f; }).catch((e) => console.warn('face detector failed to load', e));
 }
 
 async function start() {
@@ -366,12 +380,15 @@ function loop(now) {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     onHands(handLandmarker.detectForVideo(video, now), now);
-    if (segmenter && fx.clone.alpha > 0) segmenter.segmentForVideo(video, now, onMask);
+    frameNo++;
+    if (faceDetector && (fx.has('fire') || frameNo % 5 === 0)) updateMouth(faceDetector.detectForVideo(video, now));
+    if (segmenter && fx.clone.alpha > 0) segmenter.segmentForVideo(video, nextSegTs(now), onMask);
     else personReady = false;
   }
 
-  const env = { W, H, hands: screenHands, onPoof: () => sfx.poof() };
+  const env = { W, H, hands: screenHands, mouth, onPoof: () => sfx.poof() };
   fx.update(dt, env);
+  ink.update(dt);
   render(env);
 
   fpsAcc.n++; fpsAcc.t += dt;
@@ -394,14 +411,64 @@ function handleSeqResult(r) {
 }
 
 function cast(j) {
-  fx.trigger(j, { W, H, hands: screenHands });
-  sfx[j.id]?.();
+  fx.trigger(j, { W, H, hands: screenHands, mouth });
   if (j.id === 'clone') sfx.poof();
+  else sfx[j.id]?.(DURATION[j.id]);
+  writeName(j);
   seq.reset();
   renderSeqChips();
   updateJutsuProgress();
   const card = $(`card-${j.id}`);
   if (card) { card.classList.add('casting'); setTimeout(() => card.classList.remove('casting'), 2000); }
+}
+
+function updateMouth(res) {
+  const k = res.detections?.[0]?.keypoints;
+  // keypoint 3 is the mouth centre
+  mouth = k?.[3] ? { x: (1 - k[3].x) * W, y: k[3].y * H } : null;
+}
+
+// Candidate columns for the jutsu name, as fractions of the (mirrored) width.
+const COLUMNS = [0.09, 0.2, 0.8, 0.91];
+
+function personCoverage() {
+  if (!segmenter) return null;
+  let cover = null;
+  segmenter.segmentForVideo(video, nextSegTs(performance.now()), (r) => {
+    const m = r.confidenceMasks?.[0];
+    if (!m) return;
+    const data = m.getAsFloat32Array(), mw = m.width, mh = m.height;
+    cover = COLUMNS.map((cx) => {
+      const x0 = Math.floor((1 - cx - 0.06) * mw), x1 = Math.ceil((1 - cx + 0.06) * mw);
+      let sum = 0, n = 0;
+      for (let y = Math.floor(mh * 0.08); y < mh * 0.85; y += 4) {
+        for (let x = Math.max(0, x0); x < Math.min(mw, x1); x += 4) { sum += data[y * mw + x]; n++; }
+      }
+      return n ? sum / n : 1;
+    });
+  });
+  return cover;
+}
+
+function writeName(j) {
+  const cover = personCoverage();
+  const busy = handsCenter() ?? mouth;
+  const score = COLUMNS.map((cx, i) => {
+    let s = cover ? cover[i] : 0;
+    if (busy) s += Math.max(0, 0.35 - Math.abs(cx * W - busy.x) / W) * 2;
+    if (!cover && busy) s -= Math.abs(cx * W - busy.x) / W;
+    return s;
+  });
+  const i = score.indexOf(Math.min(...score));
+  const dur = DURATION[j.id] ?? 4;
+  ink.show(j.name, { x: COLUMNS[i] * W, top: H * 0.08, bottom: H * 0.8, maxSize: W * 0.12, hold: Math.max(2.5, dur - 1.5) });
+}
+
+function handsCenter() {
+  if (!screenHands.length) return null;
+  let x = 0, y = 0;
+  for (const h of screenHands) { x += h[9].x; y += h[9].y; }
+  return { x: x / screenHands.length, y: y / screenHands.length };
 }
 
 function onMask(result) {
@@ -449,6 +516,7 @@ function render(env) {
 
   if (!fx.busy) drawSkeleton();
   fx.draw(ctx, env);
+  ink.draw(ctx);
 }
 
 function drawSkeleton() {
@@ -518,11 +586,12 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') { seq.reset(); renderSeqChips(); updateJutsuProgress(); return; }
-  const i = parseInt(e.key, 10) - 1;
+  const i = e.key === '0' ? 9 : parseInt(e.key, 10) - 1;
   if (i >= 0 && i < SEAL_ORDER.length) handleSeqResult(seq.inject(SEAL_ORDER[i], performance.now()));
 });
 
-$('keyHint').innerHTML = SEAL_ORDER.map((s, i) => `<kbd>${i + 1}</kbd>${SEALS[s].kanji}`).join(' ');
+$('keyHint').innerHTML = SEAL_ORDER.map((s, i) => `<kbd>${(i + 1) % 10}</kbd>${SEALS[s].kanji}`).join(' ');
+document.fonts?.load(`100px ${BRUSH_FONT}`);
 renderJutsuList();
 selectSeal(learn.seal);
 requestAnimationFrame(loop);

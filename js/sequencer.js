@@ -1,5 +1,20 @@
 import { REST } from './config.js';
 
+/**
+ * Align `seq` against the end of `buf`; seals in `seq` may be skipped up to `skips` times.
+ * Returns how many seals of `seq` were matched, or -1 if the last ones do not line up.
+ */
+function alignEnd(seq, buf, skips) {
+  let i = seq.length - 1, j = buf.length - 1, used = 0;
+  if (j < 0 || buf[j] !== seq[i]) return -1;
+  while (i >= 0) {
+    if (j >= 0 && buf[j] === seq[i]) { i--; j--; }
+    else if (used < skips) { used++; i--; }
+    else return -1;
+  }
+  return seq.length - used;
+}
+
 export class SealSequencer {
   /**
    * @param {{jutsu: Array<{id:string, seals:string[]}>, stableFrames?: number, timeoutMs?: number, cooldownMs?: number}} opts
@@ -52,8 +67,7 @@ export class SealSequencer {
       if (this.buffer.length > maxLen) this.buffer.shift();
 
       for (const j of this.jutsu) {
-        const n = j.seals.length;
-        if (this.buffer.length >= n && j.seals.every((s, i) => this.buffer[this.buffer.length - n + i] === s)) {
+        if (alignEnd(j.seals, this.buffer, j.lenient ?? 0) > 0) {
           out.jutsu = j;
           this.reset();
           this.cooldownUntil = now + this.cooldownMs;
@@ -68,10 +82,10 @@ export class SealSequencer {
   progress() {
     const res = {};
     for (const j of this.jutsu) {
+      // longest prefix of the sequence that ends on the latest seal; skipped seals count as done
       let best = 0;
-      for (let n = Math.min(j.seals.length - 1, this.buffer.length); n > 0; n--) {
-        const tail = this.buffer.slice(-n);
-        if (tail.every((s, i) => s === j.seals[i])) { best = n; break; }
+      for (let n = Math.min(j.seals.length - 1, this.buffer.length + (j.lenient ?? 0)); n > 0; n--) {
+        if (alignEnd(j.seals.slice(0, n), this.buffer, j.lenient ?? 0) > 0) { best = n; break; }
       }
       res[j.id] = best;
     }

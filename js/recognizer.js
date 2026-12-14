@@ -37,62 +37,132 @@ function prepHand(img, world, aspect) {
 }
 
 const TWO_HANDS = '兩隻手都在畫面中';
+const dot = (a, b) => a.x * b.x + a.y * b.y;
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const both = (A, B, f) => Math.min(f(A), f(B));
+const allOf = (h, fingers, f) => Math.min(...fingers.map((n) => f(h.curl[n])));
 
-// Each seal: check labels (shown in the tutorial) and a scorer returning one value per label.
+// Each seal: check labels (shown in the tutorial) and a scorer returning one value per label after TWO_HANDS.
+// A and B are the two hands ordered by x in the camera image; P is the mean palm length.
 export const RULES = {
-  tora: {
-    checks: [TWO_HANDS, '兩手食指伸直', '兩手中指伸直', '無名指、小指收起', '手指朝上', '兩手併攏'],
+  mi: {
+    checks: [TWO_HANDS, '十指交扣收起', '雙手緊貼', '手掌立起、指尖朝上'],
     score(A, B, P, k) {
       return [
-        Math.min(k.ext(A.curl.index), k.ext(B.curl.index)),
-        Math.min(k.ext(A.curl.middle), k.ext(B.curl.middle)),
-        Math.min(k.curled(A.curl.ring), k.curled(A.curl.pinky), k.curled(B.curl.ring), k.curled(B.curl.pinky)),
-        Math.min(k.up(A.dirOf(5, 8)), k.up(B.dirOf(5, 8))),
-        k.near(dist(A.p[8], B.p[8]), 0.6 * P),
+        both(A, B, (h) => allOf(h, ['index', 'middle'], k.curled)),
+        k.near(dist(A.pc, B.pc), 0.75 * P),
+        both(A, B, (h) => k.up(h.dirOf(0, 9))),
       ];
     },
   },
-  mi: {
-    checks: [TWO_HANDS, '兩手握拳', '兩個拳頭靠在一起'],
+  hitsuji: {
+    checks: [TWO_HANDS, '食指、中指伸直', '無名指、小指收起', '手指朝上', '兩手併攏', '一手比另一手低一截'],
+    score(A, B, P, k) {
+      const dy = Math.abs(A.p[8].y - B.p[8].y) / P;
+      return [
+        both(A, B, (h) => allOf(h, ['index', 'middle'], k.ext)),
+        both(A, B, (h) => allOf(h, ['ring', 'pinky'], k.curled)),
+        both(A, B, (h) => k.up(h.dirOf(5, 8))),
+        k.near(Math.abs(A.p[8].x - B.p[8].x), 0.6 * P),
+        highGood(dy, 0.15 / k.t, 0.3 / k.t),
+      ];
+    },
+  },
+  saru: {
+    checks: [TWO_HANDS, '雙手攤平', '手指水平', '指尖朝向相反兩側', '手掌上下相貼'],
+    score(A, B, P, k) {
+      const da = A.dirOf(0, 12), db = B.dirOf(0, 12);
+      const stacked = Math.min(
+        lowGood(Math.abs(A.pc.x - B.pc.x) / P, 0.9 * k.t, 1.5 * k.t),
+        lowGood(Math.abs(A.pc.y - B.pc.y) / P, 0.8 * k.t, 1.3 * k.t),
+      );
+      return [
+        both(A, B, (h) => allOf(h, FOUR, k.ext)),
+        Math.min(k.flat(da), k.flat(db)),
+        highGood(-dot(da, db), 0.5 / k.t, 0.85 / k.t),
+        stacked,
+      ];
+    },
+  },
+  i: {
+    checks: [TWO_HANDS, '手指半握', '指節朝下', '兩手併攏'],
     score(A, B, P, k) {
       return [
-        Math.min(...FOUR.flatMap((f) => [k.curled(A.curl[f]), k.curled(B.curl[f])])),
+        both(A, B, (h) => allOf(h, FOUR, (c) => highGood(c, 0.2 / k.t, 0.4 / k.t))),
+        both(A, B, (h) => k.down(h.dirOf(0, 9))),
         k.near(dist(A.pc, B.pc), 1.2 * P),
       ];
     },
   },
   uma: {
-    checks: [TWO_HANDS, '兩手食指伸直', '中指、無名指、小指收起', '食指指尖相碰', '拇指指尖相碰'],
+    checks: [TWO_HANDS, '兩手食指伸直', '中指、無名指、小指收起', '食指指尖相抵', '食指朝上'],
     score(A, B, P, k) {
       return [
-        Math.min(k.ext(A.curl.index), k.ext(B.curl.index)),
-        Math.min(...['middle', 'ring', 'pinky'].flatMap((f) => [k.curled(A.curl[f]), k.curled(B.curl[f])])),
+        both(A, B, (h) => k.ext(h.curl.index)),
+        both(A, B, (h) => allOf(h, ['middle', 'ring', 'pinky'], k.curled)),
         k.near(dist(A.p[8], B.p[8]), 0.4 * P),
-        k.near(dist(A.p[4], B.p[4]), 0.4 * P),
+        both(A, B, (h) => highGood(-h.dirOf(5, 8).y, 0.1 / k.t, 0.4 / k.t)),
       ];
     },
   },
-  inu: {
-    checks: [TWO_HANDS, '一手握拳', '另一手四指伸直', '張開的手在拳頭上方', '張開的手平放'],
+  tora: {
+    checks: [TWO_HANDS, '食指、中指伸直', '無名指、小指收起', '手指朝上', '兩手併攏', '兩手高度對齊'],
     score(A, B, P, k) {
-      const fist = (h) => Math.min(...FOUR.map((f) => k.curled(h.curl[f])));
-      const open = (h) => Math.min(...FOUR.map((f) => k.ext(h.curl[f])));
-      const [F, O] = fist(A) + open(B) >= fist(B) + open(A) ? [A, B] : [B, A];
-      const above = Math.min(
-        highGood((F.pc.y - O.pc.y) / P, 0.1, 0.4 / k.t),
-        lowGood(Math.abs(F.pc.x - O.pc.x) / P, 1.2 * k.t, 2.2 * k.t),
-      );
-      return [fist(F), open(O), above, k.flat(O.dirOf(0, 12))];
+      const dy = Math.abs(A.p[8].y - B.p[8].y) / P;
+      return [
+        both(A, B, (h) => allOf(h, ['index', 'middle'], k.ext)),
+        both(A, B, (h) => allOf(h, ['ring', 'pinky'], k.curled)),
+        both(A, B, (h) => k.up(h.dirOf(5, 8))),
+        k.near(dist(A.p[8], B.p[8]), 0.6 * P),
+        lowGood(dy, 0.15 * k.t, 0.3 * k.t),
+      ];
     },
   },
-  i: {
-    checks: [TWO_HANDS, '兩手四指伸直', '指尖水平朝向對方', '中指指尖相碰'],
+  ushi: {
+    checks: [TWO_HANDS, '手指伸直', '兩手斜向交叉', '兩手疊在一起'],
     score(A, B, P, k) {
-      // A is the hand with the smaller image x, so its fingers should point towards +x
       return [
-        Math.min(...FOUR.flatMap((f) => [k.ext(A.curl[f]), k.ext(B.curl[f])])),
-        Math.min(k.toward(A.dirOf(0, 12), 1), k.toward(B.dirOf(0, 12), -1)),
-        k.near(dist(A.p[12], B.p[12]), 0.5 * P),
+        both(A, B, (h) => allOf(h, ['index', 'pinky'], k.ext)),
+        lowGood(Math.abs(dot(A.dirOf(0, 9), B.dirOf(0, 9))), 0.45 * k.t, 0.8 * k.t),
+        k.near(dist(A.pc, B.pc), 0.9 * P),
+      ];
+    },
+  },
+  u: {
+    checks: [TWO_HANDS, '一手食指伸直', '同一手其餘手指收起', '食指橫向', '另一手握住', '兩手相接'],
+    score(A, B, P, k) {
+      const gunness = (h) => k.ext(h.curl.index) + allOf(h, ['middle', 'ring', 'pinky'], k.curled);
+      const [G, W] = gunness(A) >= gunness(B) ? [A, B] : [B, A];
+      return [
+        k.ext(G.curl.index),
+        allOf(G, ['middle', 'ring', 'pinky'], k.curled),
+        k.flat(G.dirOf(5, 8)),
+        allOf(W, ['index', 'middle', 'ring'], k.curled),
+        k.near(dist(A.pc, B.pc), 1.5 * P),
+      ];
+    },
+  },
+  juji: {
+    checks: [TWO_HANDS, '食指、中指伸直', '無名指、小指收起', '一直一橫', '在中段交叉'],
+    score(A, B, P, k) {
+      const ma = mid(A.p[6], A.p[7]), mb = mid(B.p[6], B.p[7]);
+      return [
+        both(A, B, (h) => allOf(h, ['index', 'middle'], k.ext)),
+        both(A, B, (h) => allOf(h, ['ring', 'pinky'], k.curled)),
+        lowGood(Math.abs(dot(A.dirOf(5, 8), B.dirOf(5, 8))), 0.4 * k.t, 0.75 * k.t),
+        k.near(dist(ma, mb), 0.6 * P),
+      ];
+    },
+  },
+  ball: {
+    checks: [TWO_HANDS, '手指微彎', '兩手上下相對', '中間留出空間'],
+    score(A, B, P, k) {
+      const claw = (c) => Math.min(highGood(c, 0.1 / k.t, 0.25 / k.t), lowGood(c, 0.7 * k.t, 0.9 * k.t));
+      const gap = Math.abs(A.pc.y - B.pc.y) / P;
+      return [
+        both(A, B, (h) => allOf(h, FOUR, claw)),
+        lowGood(Math.abs(A.pc.x - B.pc.x) / P, 0.8 * k.t, 1.4 * k.t),
+        Math.min(highGood(gap, 0.8 / k.t, 1.1 / k.t), lowGood(gap, 3 * k.t, 3.8 * k.t)),
       ];
     },
   },
@@ -105,8 +175,8 @@ function kit(t) {
     curled: (c) => highGood(c, 0.35 / t, 0.6 / t),
     near: (d, lim) => lowGood(d, lim * t, lim * t * 1.8),
     up: (v) => highGood(-v.y, 0.3 / t, 0.7 / t),
+    down: (v) => highGood(v.y, 0.3 / t, 0.7 / t),
     flat: (v) => highGood(Math.abs(v.x), 0.4 / t, 0.8 / t),
-    toward: (v, sign) => highGood(v.x * sign, 0.4 / t, 0.8 / t),
   };
 }
 

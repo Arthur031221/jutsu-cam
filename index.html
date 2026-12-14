@@ -8,7 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%228%22 fill=%22%2316213a%22/%3E%3Crect x=%226%22 y=%226%22 width=%2252%22 height=%2252%22 rx=%224%22 fill=%22none%22 stroke=%22%23e3b23c%22 stroke-width=%223%22/%3E%3Ctext x=%2232%22 y=%2245%22 font-size=%2234%22 text-anchor=%22middle%22 fill=%22%23e4dcc8%22 font-family=%22serif%22%3E%E5%8D%B0%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Zen+Antique&family=LXGW+WenKai+TC:wght@400;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Antique&family=Yuji+Boku&family=LXGW+WenKai+TC:wght@400;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -107,12 +107,15 @@
         </ol>
         <h2>判斷不到怎麼辦</h2>
         <p>雙手要完整入鏡，光線充足時最穩。如果某個印一直差一點，到「教學」把那個印的判定範圍往寬鬆調。</p>
-        <h2>手印</h2>
-        <p>傳統手印有很多是十指交扣，鏡頭看不到被擋住的手指。這裡的五個印都改成手指看得見的簡化版，名稱沿用十二支印。招式名稱與特效為原創。</p>
+        <h2>手印與忍術</h2>
+        <p>手印與結印順序照原作：豪火球之術是巳、未、申、亥、午、寅，千鳥是丑、卯、申，影分身之術用十字印，螺旋丸不用結印。豪火球的六個印漏掉一個也算數。</p>
+        <p>手指交扣的印（巳、寅、未）鏡頭看不到被擋住的手指，比較容易判斷不到，可以把判定範圍調寬一點。</p>
         <h2>原理</h2>
-        <p>MediaPipe Hand Landmarker 抓出雙手各 21 個關節點，再用幾何條件判斷手指伸直或彎曲、指尖有沒有碰在一起。分身術另外用 Selfie Segmenter 把人物從背景切出來。</p>
+        <p>MediaPipe Hand Landmarker 抓出雙手各 21 個關節點，再用幾何條件判斷手指伸直或彎曲、指尖有沒有碰在一起。豪火球用 Face Detector 找嘴巴的位置；影分身和招式名稱的位置用 Selfie Segmenter 找出人物，把字寫在沒有人的地方。特效和音效都是程式即時產生的。</p>
         <h2>隱私</h2>
         <p>所有運算都在瀏覽器裡完成，沒有伺服器，影像不會離開這台電腦。</p>
+        <h2>聲明</h2>
+        <p>招式名稱與手印參考自岸本齊史《火影忍者》，本站為非商業的粉絲致敬作品，與原作及版權方無關。畫面、特效與音效皆為自行製作，未使用原作素材。</p>
       </div>
     </aside>
   </main>

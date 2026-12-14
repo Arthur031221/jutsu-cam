@@ -87,22 +87,58 @@ function symmetric(right, idx, gap, y = 0) {
 }
 
 function horsePose() {
-  const base = { side: 'R', thumbAngle: 95, spread: 2, curl: { thumb: 0, index: 0, middle: 1, ring: 1, pinky: 1 } };
+  const base = { side: 'R', thumbAngle: 95, spread: 2, curl: { thumb: 0.5, index: 0, middle: 1, ring: 1, pinky: 1 } };
   const h = buildHand(base).pts;
-  // roll so the index tip sits straight above the thumb tip
+  // roll so the index points up and inwards
   const dx = h[8].x - h[4].x, dyUp = -(h[8].y - h[4].y);
   return symmetric({ ...base, roll: Math.atan2(dx, dyUp) / D }, 8, 0.06, -0.6);
 }
 
+/** Move hand `b` so its landmark `ib` lands on landmark `ia` of hand `a`. */
+function attach(a, ia, b, ib, dx = 0, dy = 0) {
+  const pa = buildHand(a).pts[ia];
+  const pb = buildHand({ ...b, x: 0, y: 0 }).pts[ib];
+  return { ...b, x: pa.x - pb.x + dx, y: pa.y - pb.y + dy };
+}
+
+const FLAT = { thumb: 0.1, index: 0.03, middle: 0.03, ring: 0.03, pinky: 0.03 };
+const TWO_UP = { thumb: 0.9, index: 0, middle: 0, ring: 1, pinky: 1 };
+
+function crossPose() {
+  const v = hand({ side: 'R', x: 0.2, y: 0.4, twist: -25, spread: 1, curl: TWO_UP });
+  const h = hand({ side: 'L', roll: -90, twist: 25, spread: 1, curl: TWO_UP });
+  return [attach(v, 6, h, 7, 0.28, -0.12), v];
+}
+
+function harePose() {
+  const gun = hand({ side: 'L', x: -1.1, y: 0, roll: -90, back: true, twist: -20, thumbAngle: 70, spread: 1, curl: { thumb: 0, index: 0, middle: 1, ring: 1, pinky: 1 } });
+  const wrap = hand({ side: 'R', roll: 90, twist: -40, spread: 3, curl: { thumb: 0.6, index: 0.85, middle: 0.85, ring: 0.85, pinky: 0.1 } });
+  return [gun, attach(gun, 6, wrap, 9, 0.15, 0.1)];
+}
+
 export const POSES = {
-  tora: symmetric({ side: 'R', twist: -30, spread: 2, thumbAngle: 20, curl: { thumb: 0.8, index: 0, middle: 0, ring: 1, pinky: 1 } }, 8, 0.12, -1.6),
-  mi: symmetric({ side: 'R', twist: -20, curl: { thumb: 0.8, index: 1, middle: 1, ring: 1, pinky: 1 } }, 5, 0.2, -0.6),
-  uma: horsePose(),
-  inu: [
-    hand({ side: 'L', x: 0, y: 0.6, twist: 20, curl: { thumb: 0.8, index: 1, middle: 1, ring: 1, pinky: 1 } }),
-    hand({ side: 'R', x: 1.1, y: -0.55, roll: 90, twist: -35, spread: 2, thumbAngle: 25, curl: { thumb: 0.2, index: 0.05, middle: 0.05, ring: 0.05, pinky: 0.05 } }),
+  mi: symmetric({ side: 'R', twist: -70, thumbAngle: 5, spread: 1, curl: { thumb: 0.2, index: 0.8, middle: 0.8, ring: 0.8, pinky: 0.8 } }, 9, 0.1, -0.9),
+  hitsuji: (() => {
+    const [l, r] = symmetric({ side: 'R', twist: -65, spread: 1, curl: TWO_UP }, 8, 0.1, -1.6);
+    return [l, { ...r, y: r.y + 0.45 }];
+  })(),
+  saru: [
+    hand({ side: 'L', x: -0.95, y: 0.14, roll: -90, twist: -70, spread: 1, curl: FLAT }),
+    hand({ side: 'R', x: 0.95, y: -0.14, roll: 90, twist: -70, spread: 1, curl: FLAT }),
   ],
-  i: symmetric({ side: 'R', roll: 90, twist: -35, spread: 2, thumbAngle: 25, curl: { thumb: 0.15, index: 0.05, middle: 0.05, ring: 0.05, pinky: 0.05 } }, 12, 0.06),
+  i: symmetric({ side: 'R', roll: 180, back: true, spread: 2, thumbAngle: 30, curl: { thumb: 0.5, index: 0.55, middle: 0.55, ring: 0.55, pinky: 0.55 } }, 5, 0.12, 0.6),
+  uma: horsePose(),
+  tora: symmetric({ side: 'R', twist: -65, spread: 1, curl: TWO_UP }, 8, 0.1, -1.6),
+  ushi: [
+    hand({ side: 'L', x: -0.55, y: 0.55, roll: -45, twist: 20, spread: 4, curl: FLAT }),
+    hand({ side: 'R', x: 0.55, y: 0.55, roll: 45, twist: -20, spread: 4, curl: FLAT }),
+  ],
+  u: harePose(),
+  juji: crossPose(),
+  ball: [
+    hand({ side: 'L', x: 0, y: -1.6, roll: 180, back: true, spread: 8, thumbAngle: 50, curl: { thumb: 0.3, index: 0.45, middle: 0.45, ring: 0.45, pinky: 0.45 } }),
+    hand({ side: 'R', x: 0, y: 1.6, twist: -15, spread: 8, thumbAngle: 50, curl: { thumb: 0.3, index: 0.45, middle: 0.45, ring: 0.45, pinky: 0.45 } }),
+  ],
 };
 
 /** Hands apart and relaxed; the start of every demo animation. */

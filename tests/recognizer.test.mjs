@@ -36,9 +36,8 @@ test('recognition holds across position, size, tilt and landmark noise', () => {
   }
 });
 
-test('mirrored poses (other hand on top) still work', () => {
-  const a = analyze(toResult(POSES.inu.map(mirror)));
-  assert.equal(a.best, 'inu');
+test('mirrored poses (hands swapped) still work', () => {
+  for (const id of ['u', 'saru', 'juji']) assert.equal(analyze(toResult(POSES[id].map(mirror))).best, id, id);
 });
 
 test('relaxed hands, one hand or no hands give no seal', () => {
