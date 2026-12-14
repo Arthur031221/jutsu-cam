@@ -73,6 +73,13 @@
 
       <div class="tab-body" id="tab-cast" role="tabpanel">
         <ol class="jutsu-list" id="jutsuList"></ol>
+        <div class="tol">
+          <label for="tolAll">整體判定範圍</label>
+          <span class="tol-end">嚴格</span>
+          <input type="range" id="tolAll" min="0.7" max="1.8" step="0.05" value="1" />
+          <span class="tol-end">寬鬆</span>
+          <button class="btn btn-quiet" id="tolAllReset">還原</button>
+        </div>
       </div>
 
       <div class="tab-body hidden" id="tab-learn" role="tabpanel">

@@ -1,6 +1,6 @@
 import { FilesetResolver, HandLandmarker, ImageSegmenter, FaceDetector } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs';
 import { SEALS, SEAL_ORDER, JUTSU } from './config.js';
-import { analyze, RULES } from './recognizer.js';
+import { analyze, RULES, ALL } from './recognizer.js';
 import { SealSequencer } from './sequencer.js';
 import { EffectEngine, DURATION } from './effects.js';
 import { Sfx } from './audio.js';
@@ -13,7 +13,7 @@ const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detecto
 const SEG_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 const TOL_KEY = 'jutsu-cam/tolerance/v1';
 const SEEN_KEY = 'jutsu-cam/seen-tutorial';
-const HOLD_MS = 500;
+const HOLD_MS = 350;
 const BG = '#121b30';
 
 const $ = (id) => document.getElementById(id);
@@ -386,8 +386,9 @@ function loop(now) {
     else personReady = false;
   }
 
-  const env = { W, H, hands: screenHands, mouth, onPoof: () => sfx.poof() };
+  const env = { W, H, hands: screenHands, mouth, onPoof: () => sfx.poof(), onRasengan };
   fx.update(dt, env);
+  rasenganSound();
   ink.update(dt);
   render(env);
 
@@ -411,15 +412,34 @@ function handleSeqResult(r) {
 }
 
 function cast(j) {
+  // keep rubbing the same Rasengan instead of restarting it when the pose flickers
+  if (j.id === 'rasengan' && fx.has('rasengan')) return;
   fx.trigger(j, { W, H, hands: screenHands, mouth });
   if (j.id === 'clone') sfx.poof();
-  else sfx[j.id]?.(DURATION[j.id]);
+  else if (j.id !== 'rasengan') sfx[j.id]?.(DURATION[j.id]);
   writeName(j);
   seq.reset();
   renderSeqChips();
   updateJutsuProgress();
   const card = $(`card-${j.id}`);
   if (card) { card.classList.add('casting'); setTimeout(() => card.classList.remove('casting'), 2000); }
+}
+
+let rasenganAudio = null;
+function rasenganSound() {
+  const r = fx.rasengan();
+  if (r?.state === 'hold') {
+    rasenganAudio ??= sfx.rasenganLoop();
+    rasenganAudio.set(r.level);
+  } else if (rasenganAudio) {
+    rasenganAudio.stop(r?.state === 'thrown');
+    rasenganAudio = null;
+  }
+}
+
+function onRasengan(event) {
+  if (event === 'throw') sfx.whoosh();
+  if (event === 'boom') sfx.boom();
 }
 
 function updateMouth(res) {
@@ -570,6 +590,16 @@ document.addEventListener('click', (e) => {
 
 $('tolRange').addEventListener('input', (e) => {
   tol[learn.seal] = parseFloat(e.target.value);
+  saveTol();
+});
+$('tolAll').value = tol[ALL] ?? 1;
+$('tolAll').addEventListener('input', (e) => {
+  tol[ALL] = parseFloat(e.target.value);
+  saveTol();
+});
+$('tolAllReset').addEventListener('click', () => {
+  delete tol[ALL];
+  $('tolAll').value = 1;
   saveTol();
 });
 $('tolReset').addEventListener('click', () => {

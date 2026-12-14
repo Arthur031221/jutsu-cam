@@ -40,11 +40,22 @@ test('mirrored poses (hands swapped) still work', () => {
   for (const id of ['u', 'saru', 'juji']) assert.equal(analyze(toResult(POSES[id].map(mirror))).best, id, id);
 });
 
-test('relaxed hands, one hand or no hands give no seal', () => {
+test('relaxed hands, one relaxed hand or no hands give no seal', () => {
   for (const id of SEALS) assert.equal(analyze(toResult(relaxedFrom(POSES[id]))).best, null, id);
-  assert.equal(analyze(toResult([POSES.tora[0]])).best, null);
+  assert.equal(analyze(toResult([relaxedFrom(POSES.tora)[0]])).best, null);
   assert.equal(analyze({ landmarks: [] }).best, null);
   assert.equal(analyze(undefined).best, null);
+});
+
+test('clasped seals still work when only one hand is detected', () => {
+  assert.equal(analyze(toResult([POSES.tora[1]])).best, 'tora');
+  assert.equal(analyze(toResult([POSES.mi[1]])).best, 'mi');
+});
+
+test('the global tolerance scales every seal', () => {
+  const pose = POSES.uma.map((p) => ({ ...p, x: p.x * 1.5 }));
+  assert.equal(analyze(toResult(pose), 16 / 9, { _all: 0.7 }).seals.uma.pass, false);
+  assert.equal(analyze(toResult(pose), 16 / 9, { _all: 1.6 }).seals.uma.pass, true);
 });
 
 test('check values line up with check labels', () => {
@@ -53,8 +64,8 @@ test('check values line up with check labels', () => {
 });
 
 test('tolerance narrows and widens the match', () => {
-  // fingertips slightly apart: fails when strict, passes when loose
-  const pose = POSES.uma.map((p) => ({ ...p, x: p.x * 1.35 }));
+  // fingertips apart: fails when strict, passes when loose
+  const pose = POSES.uma.map((p) => ({ ...p, x: p.x * 1.5 }));
   assert.equal(analyze(toResult(pose), 16 / 9, { uma: 0.7 }).seals.uma.pass, false);
   assert.equal(analyze(toResult(pose), 16 / 9, { uma: 1.6 }).seals.uma.pass, true);
 });

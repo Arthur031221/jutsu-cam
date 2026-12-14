@@ -85,7 +85,7 @@ function strokeBolt(ctx, pts, scale = 1) {
   }
 }
 
-export const DURATION = { fire: 4.4, chidori: 8, clone: 8, rasengan: 7 };
+export const DURATION = { fire: 4.4, chidori: 8, clone: 8, rasengan: 5 };
 
 export class EffectEngine {
   constructor() {
@@ -278,21 +278,134 @@ export class EffectEngine {
   }
 
   // --- 螺旋丸: a spinning sphere of chakra held between the hands ---
+  // States: hold (sits on the lower palm, rubbing with the upper hand grows it),
+  // thrown (flies off along the throwing hand's velocity), boom (shockwave).
   _update_rasengan(fx, dt, env) {
     const S = Math.min(env.W, env.H);
-    fx.fade = clamp((fx.dur - fx.t) / 0.5, 0, 1);
-    fx.r = easeOut(fx.t / 0.9) * 0.12 * S * (1 + 0.04 * Math.sin(fx.t * 40));
-    fx.spin = (fx.spin ?? 0) + dt * 22;
-    for (let i = 0; i < 4; i++) {
-      const a = rand(0, Math.PI * 2), rr = fx.r * rand(1.1, 1.6), v = rand(300, 600);
-      this._spawn({ x: fx.anchor.x + Math.cos(a) * rr, y: fx.anchor.y + Math.sin(a) * rr, vx: -Math.sin(a) * v, vy: Math.cos(a) * v,
-        life: rand(0.15, 0.3), size: rand(4, 10), sprite: 'chakra', drag: 0.9 });
+    fx.spin = (fx.spin ?? 0) + dt * (18 + (fx.r ?? 0) / S * 60);
+    fx.state ??= 'hold';
+    fx.dur = Infinity;
+
+    if (fx.state === 'hold') {
+      fx.growth ??= 0;
+      fx.lost ??= 0;
+      const hands = env.hands.map((h) => ({ pc: palmCenter(h), size: Math.hypot(h[9].x - h[0].x, h[9].y - h[0].y) || 1 }))
+        .sort((a, b) => a.pc.y - b.pc.y);
+      const lower = hands[hands.length - 1], upper = hands.length > 1 ? hands[0] : null;
+
+      if (lower) fx.sawHand = true;
+      if (!lower && !fx.sawHand) {
+        // no hands at all (keyboard or preview button): play the whole thing as a demo
+        fx.growth = Math.min(1, fx.t / 2.2);
+        fx.pos = { ...fx.anchor };
+        if (fx.t > 2.8) {
+          fx.vel = { x: env.W * 2, y: -env.H * 0.4 };
+          fx.palm = 1;
+          fx.lost = 0.05;
+        }
+      } else if (lower) {
+        fx.lost = 0;
+        if (fx.prevLower && dt > 0) {
+          const vx = (lower.pc.x - fx.prevLower.x) / dt, vy = (lower.pc.y - fx.prevLower.y) / dt;
+          fx.vel = fx.vel ? { x: lerp(fx.vel.x, vx, 0.6), y: lerp(fx.vel.y, vy, 0.6) } : { x: vx, y: vy };
+          fx.palm = lower.size;
+        }
+        fx.prevLower = lower.pc;
+        // rubbing: speed of the upper hand in palm lengths per second
+        if (upper && fx.prevUpper && dt > 0) {
+          const sp = Math.hypot(upper.pc.x - fx.prevUpper.x, upper.pc.y - fx.prevUpper.y) / dt / upper.size;
+          if (sp > 0.8) fx.growth = Math.min(1, fx.growth + Math.min(sp, 12) * dt * 0.035);
+        }
+        fx.prevUpper = upper?.pc ?? null;
+        fx.growth = Math.max(0, fx.growth - dt * 0.02);
+        const r = fx.r ?? 0;
+        const target = { x: lower.pc.x, y: lower.pc.y - r * 0.85 - lower.size * 0.2 };
+        fx.pos = fx.pos ? { x: lerp(fx.pos.x, target.x, 0.5), y: lerp(fx.pos.y, target.y, 0.5) } : target;
+      } else {
+        fx.lost += dt;
+      }
+      fx.pos ??= { ...fx.anchor };
+
+      const form = easeOut(fx.t / 0.8);
+      fx.r = form * lerp(0.06, 0.22, fx.growth) * S * (1 + 0.04 * Math.sin(fx.t * 40));
+      fx.level = fx.growth;
+
+      // throw: the holding hand moves fast, or vanishes right after moving fast (motion blur)
+      const speed = fx.vel && fx.palm ? Math.hypot(fx.vel.x, fx.vel.y) / fx.palm : 0;
+      if (fx.t > 1 && (speed > 7 || (fx.lost > 0 && fx.lost < 0.2 && speed > 3.5))) {
+        const m = Math.hypot(fx.vel.x, fx.vel.y) || 1, v = Math.max(m * 1.3, env.W * 1.2);
+        fx.state = 'thrown';
+        fx.tState = 0;
+        fx.fly = { x: (fx.vel.x / m) * v, y: (fx.vel.y / m) * v };
+        env.onRasengan?.('throw');
+      } else if (fx.lost > 1.5 || fx.t > 30) {
+        fx.state = 'fade';
+        fx.tState = 0;
+      }
+      for (let i = 0; i < 3 + fx.growth * 6; i++) {
+        const a = rand(0, Math.PI * 2), rr = fx.r * rand(1.1, 1.6), v = rand(300, 700);
+        this._spawn({ x: fx.pos.x + Math.cos(a) * rr, y: fx.pos.y + Math.sin(a) * rr, vx: -Math.sin(a) * v, vy: Math.cos(a) * v,
+          life: rand(0.15, 0.3), size: rand(4, 10), sprite: 'chakra', drag: 0.9 });
+      }
+      if (fx.t < 0.8 || fx.growth > 0.6) this.shake = Math.max(this.shake, 2 + fx.growth * 4);
+      fx.fade = 1;
+    } else if (fx.state === 'thrown') {
+      fx.tState += dt;
+      fx.pos = { x: fx.pos.x + fx.fly.x * dt, y: fx.pos.y + fx.fly.y * dt };
+      fx.r *= 1 + dt * 1.2;
+      for (let i = 0; i < 6; i++) {
+        this._spawn({ x: fx.pos.x + rand(-1, 1) * fx.r * 0.5, y: fx.pos.y + rand(-1, 1) * fx.r * 0.5, vx: -fx.fly.x * 0.1 + rand(-60, 60), vy: -fx.fly.y * 0.1 + rand(-60, 60),
+          life: rand(0.2, 0.4), size: rand(0.3, 0.7) * fx.r, sprite: 'chakra', drag: 0.9 });
+      }
+      const out = fx.pos.x < -fx.r || fx.pos.x > env.W + fx.r || fx.pos.y < -fx.r || fx.pos.y > env.H + fx.r;
+      if (fx.tState > 0.55 || out) {
+        fx.state = 'boom';
+        fx.tState = 0;
+        fx.pos = { x: clamp(fx.pos.x, 0, env.W), y: clamp(fx.pos.y, 0, env.H) };
+        this.shake = 30;
+        this.flash = 0.9;
+        this.flashColor = '170,215,255';
+        for (let i = 0; i < 90; i++) {
+          const a = rand(0, Math.PI * 2), v = rand(300, 1400);
+          this._spawn({ x: fx.pos.x, y: fx.pos.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.4, 0.9), size: rand(10, 0.06 * S), grow: S * 0.05, sprite: 'chakra', drag: 0.9 });
+        }
+        env.onRasengan?.('boom');
+      }
+    } else if (fx.state === 'boom') {
+      fx.tState += dt;
+      if (fx.tState > 1.1) fx.dur = 0;
+    } else {
+      fx.tState += dt;
+      fx.fade = clamp(1 - fx.tState / 0.5, 0, 1);
+      if (fx.tState > 0.5) fx.dur = 0;
     }
-    if (fx.t < 0.9) this.shake = Math.max(this.shake, 3);
+  }
+
+  /** For the audio loop: is a Rasengan out, and how big. */
+  rasengan() {
+    const fx = this.effects.find((e) => e.id === 'rasengan');
+    return fx ? { state: fx.state ?? 'hold', level: fx.level ?? 0 } : null;
   }
 
   _draw_rasengan(ctx, fx, env) {
-    const { x, y } = fx.anchor, r = fx.r, f = fx.fade;
+    if (fx.state === 'boom') {
+      const k = fx.tState / 1.1, S = Math.min(env.W, env.H);
+      ctx.globalCompositeOperation = 'lighter';
+      for (const [d, w] of [[0, 18], [0.12, 8]]) {
+        const rr = easeOut(clamp(k - d, 0, 1)) * S * 0.9;
+        ctx.strokeStyle = `rgba(150,210,255,${(1 - k) * 0.8})`;
+        ctx.lineWidth = w * (1 - k) + 1;
+        ctx.beginPath();
+        ctx.arc(fx.pos.x, fx.pos.y, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      const g = (1 - k) * S * 0.5;
+      ctx.globalAlpha = 1 - k;
+      ctx.drawImage(this.sprites.chakra, fx.pos.x - g, fx.pos.y - g, g * 2, g * 2);
+      ctx.globalAlpha = 1;
+      return;
+    }
+    const { x, y } = fx.pos ?? fx.anchor, r = fx.r ?? 0, f = fx.fade ?? 1;
     if (r < 1) return;
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = f;

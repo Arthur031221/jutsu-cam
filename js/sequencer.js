@@ -19,7 +19,7 @@ export class SealSequencer {
   /**
    * @param {{jutsu: Array<{id:string, seals:string[]}>, stableFrames?: number, timeoutMs?: number, cooldownMs?: number}} opts
    */
-  constructor({ jutsu, stableFrames = 6, timeoutMs = 3500, cooldownMs = 1200 }) {
+  constructor({ jutsu, stableFrames = 5, timeoutMs = 3500, cooldownMs = 1200 }) {
     this.jutsu = [...jutsu].sort((a, b) => b.seals.length - a.seals.length); // longest first
     this.stableFrames = stableFrames;
     this.timeoutMs = timeoutMs;

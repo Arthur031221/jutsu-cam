@@ -175,45 +175,97 @@ export class Sfx {
     o.stop(t + 0.35);
   }
 
-  /** High-speed whirr that winds up and holds. */
-  rasengan(duration = 7) {
-    if (!this._ok()) return;
-    const c = this.ctx, t = c.currentTime, end = t + duration;
+  /**
+   * Continuous high-speed whirr. `set(level)` (0..1) raises pitch and volume as the
+   * sphere grows; `stop()` fades it out.
+   */
+  rasenganLoop() {
+    if (!this._ok()) return { set() {}, stop() {} };
+    const c = this.ctx, t = c.currentTime;
     const master = this._gain();
-    this._env(master.gain, t, 0.5, duration - 1.1, 0.6, 0.8);
+    master.gain.setValueAtTime(0.0001, t);
+    master.gain.exponentialRampToValueAtTime(0.6, t + 0.5);
     master.connect(this.out);
 
     const lfo = c.createOscillator(), lg = this._gain();
-    lfo.frequency.setValueAtTime(8, t);
-    lfo.frequency.exponentialRampToValueAtTime(28, t + 0.9);
+    lfo.frequency.value = 18;
     lg.gain.value = 0.25;
     lfo.connect(lg);
 
     const saw = c.createOscillator(), sg = this._gain();
     saw.type = 'sawtooth';
-    saw.frequency.setValueAtTime(120, t);
-    saw.frequency.exponentialRampToValueAtTime(260, t + 0.9);
+    saw.frequency.setValueAtTime(110, t);
+    saw.frequency.exponentialRampToValueAtTime(170, t + 0.8);
     sg.gain.value = 0.3;
     lg.connect(sg.gain);
     saw.connect(this._filter('lowpass', 1400, 2)).connect(sg).connect(master);
 
-    const n = this._noise(duration), ng = this._gain(), nf = this._filter('bandpass', 900, 2);
-    nf.frequency.setValueAtTime(700, t);
-    nf.frequency.exponentialRampToValueAtTime(2600, t + 0.9);
+    const n = this._noise(4), ng = this._gain(), nf = this._filter('bandpass', 900, 2);
+    n.loop = true;
     ng.gain.value = 0.5;
     lg.connect(ng.gain);
     n.connect(nf).connect(ng).connect(master);
 
     const whine = c.createOscillator(), wg = this._gain(), vib = c.createOscillator(), vg = this._gain();
-    whine.frequency.setValueAtTime(700, t);
-    whine.frequency.exponentialRampToValueAtTime(1500, t + 0.9);
+    whine.frequency.value = 800;
     vib.frequency.value = 9;
     vg.gain.value = 25;
     vib.connect(vg).connect(whine.frequency);
     wg.gain.value = 0.05;
     whine.connect(wg).connect(master);
 
-    for (const o of [lfo, saw, whine, vib]) { o.start(t); o.stop(end); }
+    for (const o of [lfo, saw, whine, vib, n]) o.start(t);
+    let stopped = false;
+    return {
+      set(level) {
+        if (stopped) return;
+        const now = c.currentTime, k = Math.max(0, Math.min(1, level));
+        saw.frequency.setTargetAtTime(170 + 260 * k, now, 0.1);
+        nf.frequency.setTargetAtTime(900 + 2600 * k, now, 0.1);
+        lfo.frequency.setTargetAtTime(18 + 26 * k, now, 0.1);
+        whine.frequency.setTargetAtTime(800 + 900 * k, now, 0.1);
+        master.gain.setTargetAtTime(0.6 + 0.4 * k, now, 0.1);
+      },
+      stop(fast = false) {
+        if (stopped) return;
+        stopped = true;
+        const now = c.currentTime;
+        master.gain.cancelScheduledValues(now);
+        master.gain.setTargetAtTime(0.0001, now, fast ? 0.03 : 0.15);
+        for (const o of [lfo, saw, whine, vib, n]) o.stop(now + 1);
+      },
+    };
+  }
+
+  /** Throw: a fast falling whoosh. */
+  whoosh() {
+    if (!this._ok()) return;
+    const c = this.ctx, t = c.currentTime;
+    const n = this._noise(0.6), f = this._filter('bandpass', 3000, 2), g = this._gain();
+    f.frequency.setValueAtTime(4000, t);
+    f.frequency.exponentialRampToValueAtTime(600, t + 0.5);
+    this._env(g.gain, t, 0.02, 0.15, 0.35, 0.8);
+    n.connect(f).connect(g).connect(this.out);
+    n.start(t);
+  }
+
+  /** Impact: deep boom with a long rumbling tail. */
+  boom() {
+    if (!this._ok()) return;
+    const c = this.ctx, t = c.currentTime;
+    const o = c.createOscillator(), og = this._gain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(30, t + 0.8);
+    this._env(og.gain, t, 0.005, 0.1, 0.9, 1);
+    o.connect(og).connect(this.out);
+    o.start(t);
+    o.stop(t + 1.2);
+    const n = this._noise(2), f = this._filter('lowpass', 3000, 0.7), g = this._gain();
+    f.frequency.setValueAtTime(4000, t);
+    f.frequency.exponentialRampToValueAtTime(150, t + 1.8);
+    this._env(g.gain, t, 0.005, 0.1, 1.7, 1);
+    n.connect(f).connect(g).connect(this.out);
     n.start(t);
   }
 }
